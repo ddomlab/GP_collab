@@ -1,10 +1,5 @@
 #!/bin/bash
-
-# Submit the missing IID GpyroHMC GPU results for the selected Tanimoto
-# fingerprint kernels, count kernels, and hybridization methods. The missing
-# configuration IDs below were generated from
-# Tree_and_GP_count_and_fingerprint_GPU.pkl using OOF_R2 as the completeness
-# criterion on 2026-10-29.
+set -euo pipefail
 
 DATE=$(date +%Y%m%d)
 model="GpyroHMC"
@@ -14,9 +9,6 @@ job_index=0
 k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52")
 k_counts=("Matern32")
 k_mixing_methods=(
-    # "sum"
-    # "product"
-    # "(count:+)x(fp:x)"
     "(count:x)+(fp:x)"
 )
 
@@ -61,43 +53,37 @@ python ../train_structure_numerical.py --K_fp "$fp_kernel" \
 EOT
 }
 
-# A configuration ID is its zero-based position in the Cartesian product:
-# k_fps x k_counts x k_mixing_methods, with mixing method varying fastest.
-# Each entry is paper|dataset|target|space-separated missing configuration IDs.
-missing_target_configs=(
-    "Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery|separation_data_imputed|log (Separation factor)|1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20 21 22 23 25 26 27 28 30 31 32 33 34 35"
-    "Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery|flux_data_imputed|log (Total flux)|1 2 3 5 6 7 8 9 10 11 14 15 20 21 22 23 26 27 29 30 31 32 33 34 35"
-    "Machine Learning-Enabled Prediction and High-Throughput Screening of Polymer Membranes for Pervaporation Separation|cleaned_dataset_pervaporation_membranes_wang|log (Separation factor)|0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20 21 22 23 24 26 27 28 29 30 31 32 33 34 35"
-    "Machine Learning-Enabled Prediction and High-Throughput Screening of Polymer Membranes for Pervaporation Separation|cleaned_dataset_pervaporation_membranes_wang|log (Total flux)|0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20 21 22 23 24 26 27 28 29 30 31 32 33 34 35"
-    "Robust Learning from Literature Data_Model Generalizability and Uncertainty for Predicting Conjugated Polymer Solution Conformation|Rg data with clusters aging imputed|log Rg (nm)|0 8 20 28"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|flux decline ratio (%)|2 14 22 26 30 34"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|flux recovery ratio (%)|2 14 22 26 30 34"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|irreversible fouling ratio(%)|2 14 22 26 30 34"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|organic compound removal (%)|2 14 22 26 30 34"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|reversible fouling ratio (%)|2 14 22 26 30 34"
-    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|water permeability (LMH/bar)|14 22 26 30 34"
+# Each entry is paper|dataset|target. Every target is submitted with the exact
+# Cartesian product defined by k_fps, k_counts, and k_mixing_methods above.
+missing_targets=(
+    "Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery|separation_data_imputed|log (Separation factor)"
+    "Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery|flux_data_imputed|log (Total flux)"
+    "Machine Learning-Enabled Prediction and High-Throughput Screening of Polymer Membranes for Pervaporation Separation|cleaned_dataset_pervaporation_membranes_wang|log (Separation factor)"
+    "Machine Learning-Enabled Prediction and High-Throughput Screening of Polymer Membranes for Pervaporation Separation|cleaned_dataset_pervaporation_membranes_wang|log (Total flux)"
+    "Robust Learning from Literature Data_Model Generalizability and Uncertainty for Predicting Conjugated Polymer Solution Conformation|Rg data with clusters aging imputed|log Rg (nm)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|flux decline ratio (%)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|flux recovery ratio (%)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|irreversible fouling ratio(%)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|organic compound removal (%)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|reversible fouling ratio (%)"
+    "Understanding and Designing a High-Performance Ultrafiltration Membrane Using Machine Learning|cleaned_dataset_Ultrafiltration Membrane_imputed|water permeability (LMH/bar)"
 )
 
-mixing_count=${#k_mixing_methods[@]}
-count_kernel_count=${#k_counts[@]}
-configs_per_fp=$((count_kernel_count * mixing_count))
+for target_config in "${missing_targets[@]}"; do
+    IFS='|' read -r paper dataset target_feature <<< "$target_config"
 
-for target_config in "${missing_target_configs[@]}"; do
-    IFS='|' read -r paper dataset target_feature missing_config_ids <<< "$target_config"
-
-    for config_id in $missing_config_ids; do
-        fp_index=$((config_id / configs_per_fp))
-        config_remainder=$((config_id % configs_per_fp))
-        count_index=$((config_remainder / mixing_count))
-        mixing_index=$((config_remainder % mixing_count))
-
-        submit_job \
-            "$paper" \
-            "$dataset" \
-            "$target_feature" \
-            "${k_fps[$fp_index]}" \
-            "${k_counts[$count_index]}" \
-            "${k_mixing_methods[$mixing_index]}"
+    for fp_kernel in "${k_fps[@]}"; do
+        for count_kernel in "${k_counts[@]}"; do
+            for mixing_method in "${k_mixing_methods[@]}"; do
+                submit_job \
+                    "$paper" \
+                    "$dataset" \
+                    "$target_feature" \
+                    "$fp_kernel" \
+                    "$count_kernel" \
+                    "$mixing_method"
+            done
+        done
     done
 done
 
