@@ -7,9 +7,9 @@ output_root="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history
 job_index=0
 
 k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52")
-k_counts=("Matern32")
+k_counts=("RBF")
 k_mixing_methods=(
-    "(count:x)+(fp:x)"
+    "product"
 )
 
 submit_job() {
@@ -33,7 +33,7 @@ submit_job() {
 #BSUB -q gpu
 #BSUB -gpu "num=1:mode=shared:mps=no"
 #BSUB -R "rusage[mem=32GB]"
-#BSUB -R "select[a10 || a30 || a100 || l40 || h100]"
+#BSUB -R "select[a10 || a30 || a100 || l40 || l40s || h100 || h200]"
 #BSUB -J "gpyrohmc_missing_${DATE}_${job_index}"
 #BSUB -o "${output_dir}/${model}_${dataset_tag}_${target_tag}_${fp_kernel}_${count_kernel}_${mixing_method}_GPU.out"
 #BSUB -e "${output_dir}/${model}_${dataset_tag}_${target_tag}_${fp_kernel}_${count_kernel}_${mixing_method}_GPU.err"
