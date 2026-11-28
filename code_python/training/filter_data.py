@@ -171,7 +171,7 @@ def get_structural_info(
                                 "col_names": fp_features}
             return fp_features, unrolling_featurs
 
-        if fp == "Mordred" or fp == "MACCS":
+        if fp in {"Mordred", "MACCS", "OHE"}:
             fp_features = [f"{unit}_{fp}" for unit in poly_unit_name]
             unrolling_featurs = {"representation": fp,
                                 "unit_name":poly_unit_name,
@@ -383,12 +383,12 @@ def filter_dataset(
             ))
             continue
 
-        if representation in {"Mordred", "MACCS", "ECFP", "HDF"}:
+        if representation in {"Mordred", "MACCS", "OHE", "ECFP", "HDF"}:
             if not structure_feats:
                 raise ValueError(
                     f"structure_feats is required for {representation} features."
                 )
-            if representation in {"Mordred", "MACCS"}:
+            if representation in {"Mordred", "MACCS", "OHE"}:
                 config_units = config.get("unit_name")
                 if isinstance(config_units, str):
                     config_units = [config_units]

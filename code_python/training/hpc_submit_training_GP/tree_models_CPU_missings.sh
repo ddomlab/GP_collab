@@ -1,47 +1,43 @@
 #!/bin/bash
+set -euo pipefail
 
-# Submit the missing regular tree-model runs found in
-# Tree_and_GP_structure_and_count_GPU.pkl.
+# Run the missing polymer electrolyte tree-model results locally.
 
-DATE=$(date +%Y%m%d)
-missing_jobs=(
-    "RF|LE|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-    "RF|Mordred|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-    "XGBR|LE|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-    "XGBR|Mordred|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-    "NGB|LE|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-    "NGB|Mordred|Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices|Beyond molecular structure_seifrid_imputed"
-)
+training_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+paper="Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery"
+dataset="cleaned_poly_Electrolyte_conductivity"
+target="conductivity"
+results_dir="${training_dir}/../../results/${paper}/target_${target}"
 
-output_root="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_${DATE}"
-job_index=0
+trained=0
+skipped=0
 
-for job in "${missing_jobs[@]}"; do
-    IFS='|' read -r model representation paper dataset <<< "$job"
-    output_dir="${output_root}/${paper}"
-    dataset_tag=${dataset// /_}
-    mkdir -p "$output_dir"
+for representation in OHE Mordred LE; do
+    for model in RF XGBR NGB; do
+        result_prefix="${results_dir}/(${representation}-COUNT)_${model}_hypOFF_Standard_Standard"
+        scores="${result_prefix}_scores.json"
+        predictions="${result_prefix}_predictions.csv"
 
-    job_index=$((job_index + 1))
-    bsub <<EOT
+        if [[ -s "$scores" && -s "$predictions" ]]; then
+            printf 'Skipping %s / %s (results exist)\n' "$representation" "$model"
+            skipped=$((skipped + 1))
+            continue
+        fi
 
-#BSUB -n 6
-#BSUB -W 5:00
-#BSUB -R span[hosts=1]
-#BSUB -R "rusage[mem=32GB]"
-#BSUB -J "tree_missing_${representation}_${DATE}_${job_index}"
-#BSUB -o "${output_dir}/${model}_${representation}_${dataset_tag}_CPU.out"
-#BSUB -e "${output_dir}/${model}_${representation}_${dataset_tag}_CPU.err"
+        printf '\nRunning %s / %s / %s\n' "$target" "$representation" "$model"
+        python -u "${training_dir}/train_structure_numerical.py" \
+            --regressor_type "$model" \
+            --representation "$representation" \
+            --dataset "$dataset" \
+            --paper "$paper" \
+            --target_features "$target"
 
-source ~/.bashrc
-conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
-
-python ../train_structure_numerical.py --regressor_type "$model" \
-                                        --representation "$representation" \
-                                        --dataset "$dataset" \
-                                        --paper "$paper"
-
-EOT
+        if [[ ! -s "$scores" || ! -s "$predictions" ]]; then
+            printf 'Expected score and prediction files for %s / %s.\n' "$representation" "$model" >&2
+            exit 1
+        fi
+        trained=$((trained + 1))
+    done
 done
 
-echo "Submitted ${job_index} missing tree-model jobs."
+printf 'Trained %d run(s), skipped %d with existing results.\n' "$trained" "$skipped"

@@ -1,4 +1,4 @@
-"""Add label-encoded and Mordred molecular representations to datasets."""
+"""Add label, one-hot, and Mordred molecular representations to datasets."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from joblib import Parallel, delayed
 from mordred import Calculator
 import mordred.descriptors
 from rdkit.Chem import Mol, MolFromSmiles, MolToSmiles
-from sklearn.preprocessing import OrdinalEncoder
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 
 
 HERE = Path(__file__).resolve().parent
@@ -133,7 +133,7 @@ class MordredCalculator:
         # avoiding recalculation when a molecule occurs more than once.
         raw_descriptor_lookup = dict(zip(unique_smiles, descriptor_records))
         descriptors = pd.DataFrame.from_records(
-            smiles.map(raw_descriptor_lookup), index=smiles.index
+            smiles.map(raw_descriptor_lookup).tolist(), index=smiles.index
         )
 
         # Keep the original Mordred filtering sequence: calculation failures are
@@ -181,6 +181,22 @@ def label_encod(data: pd.DataFrame, structure_columns: list[str]) -> pd.DataFram
     return df
 
 
+def one_hot_encode(
+    data: pd.DataFrame, structure_columns: list[str]
+) -> pd.DataFrame:
+    """Store one binary vector per row and molecular unit in `<unit>_OHE`.
+
+    Each canonical SMILES column has its own vocabulary, fitted on the
+    dataset before target filtering so bit positions are stable across splits.
+    """
+    result = data.copy()
+    for column in structure_columns:
+        encoder = OneHotEncoder(dtype=np.uint8)
+        encoded = encoder.fit_transform(data[[column]]).toarray()
+        result[f"{_representation_name(column)}_OHE"] = list(encoded)
+    return result
+
+
 def _split_dataset_group(group: str) -> tuple[str, str]:
     try:
         paper, dataset_name = group.split("|", maxsplit=1)
@@ -224,6 +240,7 @@ def _encode_dataset_group(group: str) -> tuple[str, Path]:
     for column in structure_columns:
         dataset = canonicalize_columns(dataset, column)
     dataset = label_encod(dataset, structure_columns)
+    dataset = one_hot_encode(dataset, structure_columns)
     for column in structure_columns:
         dataset = MordredCalculator(dataset, column).assign_Mordred()
 

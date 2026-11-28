@@ -132,7 +132,7 @@ def parse_arguments():
     parser.add_argument(
         '--representation', 
         type=str, 
-        choices=['ECFP', 'MACCS', 'Mordred', 'LE', 'HDF'],
+        choices=['ECFP', 'MACCS', 'Mordred', 'LE', 'OHE', 'HDF'],
         required=None, 
         help="Fingerprint required"
     )

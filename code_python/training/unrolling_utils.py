@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Callable, Optional, Union
 
+import numpy as np
 import pandas as pd
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer, KNNImputer, SimpleImputer
@@ -60,6 +61,18 @@ def unroll_MACCS(df: pd.DataFrame, col_names: list[str], unit_name:str,
     new_df: pd.DataFrame = unroll_lists_to_columns(df, col_names, new_ecfp_col_names)
     new_df: pd.DataFrame = new_df.astype('uint32')
     return new_df
+
+
+def unroll_OHE(
+    df: pd.DataFrame, col_names: list[str], unit_name: str, **kwargs
+) -> pd.DataFrame:
+    """Expand one molecular unit's rolled one-hot vectors into columns."""
+    if df.empty:
+        return pd.DataFrame(index=df.index)
+
+    vectors = np.stack(df[col_names[0]].to_numpy())
+    columns = [f"{unit_name}_OHE_bit{i}" for i in range(vectors.shape[1])]
+    return pd.DataFrame(vectors, index=df.index, columns=columns)
 
 
 def replace_dummy_atoms_with_carbon(smiles: str) -> str:
@@ -162,6 +175,7 @@ unrolling_factory: dict[str, Callable] = {
                                           "ECFP":                 unroll_ECFP,
                                           "Mordred":              unroll_Mordred_descriptors,
                                           "MACCS":                unroll_MACCS,
+                                          "OHE":                  unroll_OHE,
                                           "HDF":                  unroll_HDF,
                                           }
 

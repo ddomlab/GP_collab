@@ -12,9 +12,15 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.patches import Patch
 
-from visualization_setting import ensure_long_path
+from visualization_setting import (
+    ensure_long_path,
+    model_config_label as _model_config_label,
+    model_config_sort_key as _model_config_sort_key,
+    model_type_color as _model_type_color,
+)
 from visualize_gp import (
     HYBRIDIZATION_METHOD_COLORS,
+    INDIVIDUAL_MODEL_COLORS,
     _add_datapoint_counts,
     _display_model_name,
     _expand_master_scores_for_profile,
@@ -23,6 +29,7 @@ from visualize_gp import (
     _mixing_method_label,
     _model_order_sort_key,
     _selection_values,
+    load_overall_model_results,
     mixing_methods as DEFAULT_MIXING_METHODS,
 )
 
@@ -531,6 +538,418 @@ def plot_hybridization_performance_vs_data_number(
     return summary_df
 
 
+def plot_model_performance_by_target_grid(
+    df: pd.DataFrame,
+    metric: str = "OOF_R2",
+    model: Any = None,
+    kernel_triples: Any = None,
+    fp_kernels: Any = None,
+    count_kernels: Any = None,
+    mixing_methods: Any = None,
+    include_kernel_config: bool = True,
+    figsize: tuple = (7, 5),
+    ncols: int = 3,
+    fontsize: int = 12,
+    x_label: str = "Model",
+    y_label: Optional[str] = None,
+    x_tick_rotation: int = 35,
+    y_lim: Optional[tuple] = None,
+    y_max_iqr_factor: Optional[float] = None,
+    log_y: bool = False,
+    show_values: bool = False,
+    highlight_best: bool = True,
+    show: bool = False,
+    high_quality: bool = False,
+    save_dir: Optional[Path] = (
+        HERE / "result_analysis" / "absolute_metric" / "model_comparison"
+    ),
+    file_name: Optional[str] = None,
+) -> None:
+    """Plot regular-data model comparisons for every dataset-target.
+
+    This function accepts the combined table returned by
+    ``visualize_gp.load_overall_model_results``. Each subplot represents one
+    dataset-target pair and contains one bar per selected model or model/kernel
+    configuration. Bars show the mean +/- sample standard deviation across
+    the stored seed/fold scores. Subplots are ordered by dataset-target size.
+
+    ``kernel_triples`` may be one triple, a list of triples, or a dictionary
+    mapping raw/display model names to model-specific triples. Kernel-free
+    tree and deep-learning models remain in the comparison. Set
+    ``include_kernel_config=False`` to average selected kernel configurations
+    within each seed/fold and produce one bar per model. Leave ``y_lim=None``
+    for independently autoscaled limits in every dataset-target subplot; pass
+    a two-value tuple only when all subplots should use the same fixed limits.
+    Set ``y_max_iqr_factor`` to clip only values above the subplot's upper
+    Tukey fence (Q3 + factor * IQR), preventing an unusually high model from
+    compressing the other bars. Clipped bars are marked at the top of the
+    subplot with their actual mean value.
+
+    Example
+    -------
+    ``result_df = load_overall_model_results("GPU")``
+    ``plot_model_performance_by_target_grid(result_df, model=models)``
+    """
+    if ncols < 1:
+        raise ValueError("ncols must be at least 1.")
+    if y_lim is not None and (
+        len(y_lim) != 2
+        or not np.isfinite(y_lim).all()
+        or not y_lim[0] < y_lim[1]
+    ):
+        raise ValueError(
+            "y_lim must contain two finite values with lower < upper."
+        )
+    if y_max_iqr_factor is not None:
+        y_max_iqr_factor = float(y_max_iqr_factor)
+        if not np.isfinite(y_max_iqr_factor) or y_max_iqr_factor <= 0:
+            raise ValueError(
+                "y_max_iqr_factor must be a positive finite number."
+            )
+        if y_lim is not None:
+            raise ValueError(
+                "Use either y_lim or y_max_iqr_factor, not both."
+            )
+        if log_y:
+            raise ValueError(
+                "y_max_iqr_factor cannot currently be combined with log_y."
+            )
+
+    filtered_df = _filter_kernel_triples(
+        df,
+        kernel_triples,
+        keep_missing=True,
+    )
+    score_df = _expand_master_scores_for_profile(
+        filtered_df,
+        metric=metric,
+        model=model,
+        fp_kernels=fp_kernels,
+        count_kernels=count_kernels,
+        mixing_methods=mixing_methods,
+    )
+    if score_df.empty:
+        raise ValueError(
+            f"No {metric} values found for model={model} with "
+            f"fp_kernels={fp_kernels}, count_kernels={count_kernels}, "
+            f"mixing_methods={mixing_methods}, and "
+            f"kernel_triples={kernel_triples}."
+        )
+
+    configuration_col = "model configuration"
+    score_df[configuration_col] = score_df.apply(
+        lambda row: _model_config_label(row, include_kernel_config),
+        axis=1,
+    )
+    raw_configuration_cols = [
+        "model",
+        "fp kernel",
+        "count kernel",
+        "mixing method",
+    ]
+
+    if include_kernel_config:
+        # Compact labels such as "GP-MAP (Bitwise)" can represent multiple
+        # selected triples. Append the exact triple only when needed to keep
+        # the plotted bars unambiguous.
+        configurations = score_df[
+            [configuration_col, *raw_configuration_cols]
+        ].drop_duplicates()
+        label_counts = configurations.groupby(
+            configuration_col,
+            dropna=False,
+        ).size()
+        duplicate_labels = set(label_counts[label_counts.gt(1)].index)
+
+        def _unique_configuration_label(row: pd.Series) -> str:
+            label = row[configuration_col]
+            if label not in duplicate_labels:
+                return label
+            triple = " / ".join(
+                str(row[column])
+                for column in (
+                    "fp kernel",
+                    "count kernel",
+                    "mixing method",
+                )
+                if pd.notna(row[column])
+            )
+            return f"{label}\n{triple}" if triple else label
+
+        score_df[configuration_col] = score_df.apply(
+            _unique_configuration_label,
+            axis=1,
+        )
+        configuration_cols = [
+            configuration_col,
+            *raw_configuration_cols,
+        ]
+        repeat_values = score_df.groupby(
+            ["dataset", "target", "repeat", *configuration_cols],
+            as_index=False,
+            dropna=False,
+            sort=False,
+        )[metric].mean()
+    else:
+        repeat_values = score_df.groupby(
+            ["dataset", "target", "repeat", "model"],
+            as_index=False,
+            dropna=False,
+            sort=False,
+        )[metric].mean()
+        repeat_values[configuration_col] = repeat_values["model"].map(
+            _display_model_name
+        )
+        for column in raw_configuration_cols[1:]:
+            repeat_values[column] = np.nan
+        configuration_cols = [
+            configuration_col,
+            *raw_configuration_cols,
+        ]
+
+    summary_df = repeat_values.groupby(
+        ["dataset", "target", *configuration_cols],
+        as_index=False,
+        dropna=False,
+        sort=False,
+    )[metric].agg(mean="mean", std="std", n_scores="count")
+    summary_df["std"] = summary_df["std"].fillna(0.0)
+    summary_df["metric"] = metric
+    summary_df = _add_datapoint_counts(summary_df)
+
+    selected_models = (
+        _selection_values(model)
+        or summary_df["model"].drop_duplicates().tolist()
+    )
+    model_order = {
+        str(model_name).lower(): index
+        for index, model_name in enumerate(selected_models)
+    }
+    configuration_order = summary_df[
+        configuration_cols
+    ].drop_duplicates()
+    configuration_order["_sort key"] = configuration_order.apply(
+        lambda row: _model_config_sort_key(row, model_order),
+        axis=1,
+    )
+    configuration_order = configuration_order.sort_values(
+        "_sort key",
+        kind="mergesort",
+    )
+    configuration_rank = {
+        label: index
+        for index, label in enumerate(
+            configuration_order[configuration_col]
+        )
+    }
+    summary_df["_configuration order"] = summary_df[
+        configuration_col
+    ].map(configuration_rank)
+    summary_df = summary_df.sort_values(
+        [
+            "n datapoints",
+            "dataset",
+            "target",
+            "_configuration order",
+        ],
+        kind="stable",
+    ).reset_index(drop=True)
+
+    target_groups = list(
+        summary_df.groupby(
+            ["dataset", "target"],
+            sort=False,
+            dropna=False,
+        )
+    )
+    nrows = int(np.ceil(len(target_groups) / ncols))
+    fig, axes = plt.subplots(
+        nrows=nrows,
+        ncols=ncols,
+        figsize=(figsize[0] * ncols, figsize[1] * nrows),
+        squeeze=False,
+    )
+    axes_flat = axes.ravel()
+    higher_is_better = _metric_higher_is_better(metric)
+
+    try:
+        for ax, ((_, target), target_df) in zip(
+            axes_flat,
+            target_groups,
+        ):
+            target_df = target_df.sort_values(
+                "_configuration order",
+                kind="stable",
+            )
+            positions = np.arange(len(target_df), dtype=float)
+            means = target_df["mean"].to_numpy(dtype=float)
+            standard_deviations = target_df["std"].to_numpy(dtype=float)
+            colors = [
+                INDIVIDUAL_MODEL_COLORS.get(
+                    configuration,
+                    INDIVIDUAL_MODEL_COLORS.get(
+                        str(model_name),
+                        _model_type_color(model_name),
+                    ),
+                )
+                for configuration, model_name in zip(
+                    target_df[configuration_col],
+                    target_df["model"],
+                )
+            ]
+
+            if log_y:
+                if (means <= 0).any():
+                    raise ValueError(
+                        "log_y=True requires all plotted means to be positive."
+                    )
+                positive_floor = float(np.min(means)) * 0.1
+                lower_errors = np.minimum(
+                    standard_deviations,
+                    np.maximum(means - positive_floor, 0),
+                )
+                error_values = np.vstack(
+                    [lower_errors, standard_deviations]
+                )
+            else:
+                error_values = standard_deviations
+
+            bars = ax.bar(
+                positions,
+                means,
+                width=0.67,
+                yerr=error_values,
+                capsize=3,
+                color=colors,
+                edgecolor="none",
+                error_kw={"elinewidth": 1.0, "capthick": 1.0},
+            )
+            if highlight_best:
+                best_value = (
+                    np.nanmax(means)
+                    if higher_is_better
+                    else np.nanmin(means)
+                )
+                for bar, mean_value, color in zip(bars, means, colors):
+                    if np.isclose(mean_value, best_value):
+                        bar.set_hatch("///")
+                        bar.set_edgecolor(color)
+                        bar.set_linewidth(1.0)
+            if show_values:
+                ax.bar_label(
+                    bars,
+                    labels=[f"{value:.2f}" for value in means],
+                    padding=2,
+                    fontsize=max(fontsize - 5, 6),
+                    clip_on=True,
+                )
+
+            n_datapoints = float(target_df["n datapoints"].iloc[0])
+            n_label = (
+                f"{int(n_datapoints)}"
+                if n_datapoints.is_integer()
+                else f"{n_datapoints:g}"
+            )
+            target_label = str(target).removeprefix("target_")
+            ax.set_title(
+                f"{target_label} (n={n_label})",
+                fontsize=fontsize + 1,
+            )
+            ax.set_xticks(positions)
+            ax.set_xticklabels(
+                target_df[configuration_col],
+                rotation=x_tick_rotation,
+                ha="right" if x_tick_rotation else "center",
+            )
+            ax.set_xlabel(x_label, fontsize=fontsize)
+            ax.set_ylabel(
+                y_label or f"Mean {metric}",
+                fontsize=fontsize,
+            )
+            ax.tick_params(axis="both", labelsize=fontsize - 2)
+            if y_lim is not None:
+                ax.set_ylim(*y_lim)
+            elif y_max_iqr_factor is not None:
+                lower_extents = means - standard_deviations
+                upper_extents = means + standard_deviations
+                finite_lower = lower_extents[np.isfinite(lower_extents)]
+                finite_upper = upper_extents[np.isfinite(upper_extents)]
+                lower_limit = min(
+                    0.0,
+                    float(np.min(finite_lower)),
+                )
+                first_quartile, third_quartile = np.percentile(
+                    finite_upper,
+                    [25, 75],
+                )
+                upper_fence = third_quartile + y_max_iqr_factor * (
+                    third_quartile - first_quartile
+                )
+                robust_upper = max(
+                    0.0,
+                    min(float(np.max(finite_upper)), float(upper_fence)),
+                )
+                data_span = robust_upper - lower_limit
+                if data_span <= 0:
+                    data_span = max(
+                        abs(robust_upper),
+                        abs(lower_limit),
+                        1.0,
+                    )
+                padding = 0.06 * data_span
+                displayed_lower = (
+                    lower_limit - padding
+                    if lower_limit < 0
+                    else 0.0
+                )
+                displayed_upper = robust_upper + padding
+                ax.set_ylim(displayed_lower, displayed_upper)
+
+                for position, mean_value, upper_extent in zip(
+                    positions,
+                    means,
+                    upper_extents,
+                ):
+                    if upper_extent <= displayed_upper:
+                        continue
+                    ax.annotate(
+                        f"↑ {mean_value:.3g}",
+                        xy=(position, displayed_upper),
+                        xytext=(0, -3),
+                        textcoords="offset points",
+                        ha="center",
+                        va="top",
+                        fontsize=max(fontsize - 5, 7),
+                        fontweight="bold",
+                        clip_on=True,
+                    )
+            if log_y:
+                ax.set_yscale("log")
+
+        for ax in axes_flat[len(target_groups):]:
+            ax.set_visible(False)
+
+        fig.tight_layout()
+        if save_dir is not None:
+            output_dir = ensure_long_path(Path(save_dir))
+            os.makedirs(output_dir, exist_ok=True)
+            output_name = (
+                file_name
+                or f"{metric}_model_comparison_by_target.png"
+            )
+            output_path = ensure_long_path(output_dir / output_name)
+            fig.savefig(
+                output_path,
+                bbox_inches="tight",
+                format="png",
+                dpi=900 if high_quality else 150,
+            )
+        if show:
+            plt.show()
+    finally:
+        plt.close(fig)
+
+
 def _safe_filename_component(value: Any) -> str:
     """Return a filesystem-safe, readable filename component."""
     component = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value)).strip("._")
@@ -958,9 +1377,7 @@ def plot_regular_vs_permuted_fp_performance_by_target(
 
 if __name__ == "__main__":
     master_device = "GPU"
-    count_and_fingerprint_result = pd.read_pickle(
-        MASTER_DATA / f"Tree_and_GP_count_and_fingerprint_{master_device}.pkl"
-    )
+    result_df = load_overall_model_results(master_device)
 
     structure_and_count_results = pd.read_pickle(
         MASTER_DATA / f"Tree_and_GP_structure_and_count_{master_device}.pkl"
@@ -980,9 +1397,6 @@ if __name__ == "__main__":
         MASTER_DATA / f"GP_random_count_permutation_{master_device}.pkl"
     )
 
-    deep_kernel_result = pd.read_pickle(MASTER_DATA / f"MLP_GNN_GP_SNGP_count_and_graph_CPU.pkl")
-    ## Deep krenel results and count_and_fingerprint_result should be combine for overall illustration
-
     Separate_datasets_save = (
         HERE
         / "result_analysis"
@@ -991,38 +1405,88 @@ if __name__ == "__main__":
         / "separate_dataset"
     )
 
-    plot_hybridization_performance_vs_data_number(
-        df=count_and_fingerprint_result,
-        metric="OOF_R2",
-        model="GpyroHMC",
-        fp_kernels=[
-            "TanimotoRBF",
-            "TanimotoMatern32",
-            "TanimotoMatern52",
+    # plot_hybridization_performance_vs_data_number(
+    #     df=result_df,
+    #     metric="OOF_R2",
+    #     model="GpyroHMC",
+    #     fp_kernels=[
+    #         "TanimotoRBF",
+    #         "TanimotoMatern32",
+    #         "TanimotoMatern52",
+    #     ],
+    #     count_kernels=[
+    #         "RBF",
+    #         "Matern32",
+    #         "Matern52",],
+    #     show_all_targets=True,
+    #     mixing_methods=[
+    #         "sum",
+    #         "product",
+    #         "(count:+)x(fp:+)",
+    #         "(count:x)+(fp:x)",
+    #     ],
+    #     y_label="R² (OOF)",
+    #     fontsize=17,
+    #     figsize=(11, 8),
+    #     show=True,
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "average_performance"
+    #         / "hybridization_comparison"
+    #         / "dataset_downbreak"
+    #     ),
+    #     file_name="R2OOF_GpyroHMC_SK_all_config_vs_data_number_all_targets.png",
+    # )
+
+
+
+    models = [
+        "RF",
+        "XGBR",
+        "NGB",
+        "GPytorchMAP",
+        "GpyroHMC",
+        "MGK",
+        "GNN-GP",
+        "GNN-GP-SN",
+        "GNN-MLP",
+        "GNN-MLP-Ens",
+        "MLP-GP",
+        "MLP-GP-SN",
+    ]
+    selected_kernel_triples = {
+        "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+        "GP-MAP": [
+            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
-        count_kernels=[            
-            "RBF",
-            "Matern32",
-            "Matern52",],
-        show_all_targets=True,
-        mixing_methods=[
-            "sum",
-            "product",
-            "(count:+)x(fp:+)", 
-            "(count:x)+(fp:x)",
+        "GP-HMC": [
+            ("Matern32", "Matern32", "(count:+)x(fp:x)"),
+            ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
         ],
-        y_label="R² (OOF)",
-        fontsize=17,
-        figsize=(11, 8),
+    }
+
+    plot_model_performance_by_target_grid(
+        df=result_df,
+        metric="OOF_nll",
+        model=models,
+        kernel_triples=selected_kernel_triples,
+        y_label="NLL (OOF)",
+        y_lim=None,
+        y_max_iqr_factor=10.0,
+        ncols=3,
+        fontsize=15,
+        figsize=(7, 5),
         show=True,
         save_dir=(
             HERE
             / "result_analysis"
             / "average_performance"
-            / "hybridization_comparison"
-            / "dataset_downbreak"
+            / "model_comparison"
+            / "all_targets"
         ),
-        file_name="R2OOF_GpyroHMC_SK_all_config_vs_data_number_all_targets.png",
+        file_name="OOF_NLL.png",
     )
 
 
@@ -1059,7 +1523,7 @@ if __name__ == "__main__":
 
 
     # plot_hybridization_performance_vs_data_number(
-    #     df=count_and_fingerprint_result,
+    #     df=result_df,
     #     metric="OOF_R2",
     #     model="GpytorchMAP",
     #     fp_kernels=[
@@ -1090,7 +1554,7 @@ if __name__ == "__main__":
     # )
 
     # plot_hybridization_performance_vs_data_number(
-    #     df=count_and_fingerprint_result,
+    #     df=result_df,
     #     metric="OOF_R2",
     #     model="MGK",
     #     fp_kernels=["Graph"],
@@ -1118,7 +1582,7 @@ if __name__ == "__main__":
 
 
     # plot_regular_vs_permuted_fp_performance_by_target(
-    #     regular_df=count_and_fingerprint_result,
+    #     regular_df=result_df,
     #     permuted_df=unique_permuted_fp_result,
     #     count_only_df=count_results,
     #     permuted_count_df=permuted_count_result,
