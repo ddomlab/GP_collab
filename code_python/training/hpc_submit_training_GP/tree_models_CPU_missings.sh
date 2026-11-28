@@ -1,43 +1,45 @@
 #!/bin/bash
 set -euo pipefail
 
-# Run the missing polymer electrolyte tree-model results locally.
+# Submit the missing polymer-electrolyte tree-model runs to the LSF cluster.
 
-training_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+DATE=$(date +%Y%m%d)
 paper="Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery"
 dataset="cleaned_poly_Electrolyte_conductivity"
 target="conductivity"
-results_dir="${training_dir}/../../results/${paper}/target_${target}"
+models=("RF" "XGBR" "NGB")
+representations=("OHE" "Mordred" "LE")
 
-trained=0
-skipped=0
+output_root="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_${DATE}"
+output_dir="${output_root}/${paper}"
+dataset_tag=${dataset// /_}
+job_index=0
 
-for representation in OHE Mordred LE; do
-    for model in RF XGBR NGB; do
-        result_prefix="${results_dir}/(${representation}-COUNT)_${model}_hypOFF_Standard_Standard"
-        scores="${result_prefix}_scores.json"
-        predictions="${result_prefix}_predictions.csv"
+mkdir -p "$output_dir"
 
-        if [[ -s "$scores" && -s "$predictions" ]]; then
-            printf 'Skipping %s / %s (results exist)\n' "$representation" "$model"
-            skipped=$((skipped + 1))
-            continue
-        fi
+for representation in "${representations[@]}"; do
+    for model in "${models[@]}"; do
+        job_index=$((job_index + 1))
 
-        printf '\nRunning %s / %s / %s\n' "$target" "$representation" "$model"
-        python -u "${training_dir}/train_structure_numerical.py" \
-            --regressor_type "$model" \
-            --representation "$representation" \
-            --dataset "$dataset" \
-            --paper "$paper" \
-            --target_features "$target"
+        bsub <<EOT
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_missing_${DATE}_${job_index}"
+#BSUB -o "${output_dir}/${model}_${representation}_${dataset_tag}_CPU.out"
+#BSUB -e "${output_dir}/${model}_${representation}_${dataset_tag}_CPU.err"
 
-        if [[ ! -s "$scores" || ! -s "$predictions" ]]; then
-            printf 'Expected score and prediction files for %s / %s.\n' "$representation" "$model" >&2
-            exit 1
-        fi
-        trained=$((trained + 1))
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_numerical.py --regressor_type "$model" \
+                                      --representation "$representation" \
+                                      --dataset "$dataset" \
+                                      --paper "$paper" \
+                                      --target_features "$target"
+EOT
     done
 done
 
-printf 'Trained %d run(s), skipped %d with existing results.\n' "$trained" "$skipped"
+echo "Submitted ${job_index} missing tree-model jobs."
