@@ -12,11 +12,11 @@ output_root="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history
 job_index=0
 
 k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52")
-k_counts=("RBF" "Matern32" "Matern52")
+k_counts=("Matern32")
 k_mixing_methods=(
-    "sum"
-    "product"
-    "(count:+)x(fp:x)"
+    # "sum"
+    # "product"
+    # "(count:+)x(fp:x)"
     "(count:x)+(fp:x)"
 )
 
