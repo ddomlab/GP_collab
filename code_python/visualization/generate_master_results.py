@@ -163,8 +163,8 @@ FEATURE_IMPORTANCE_STABILITY_RESULT_COLUMNS = [
     *FEATURE_IMPORTANCE_STABILITY_COLUMNS,
 ]
 OOD_MODELS = [*MODELS, *COUNT_AND_GRAPH_MODELS]
-StructureRepresentation = Literal["ECFP", "Graph", "LE", "Mordred"]
-STRUCTURE_REPRESENTATIONS = ("ECFP", "Graph", "LE", "Mordred")
+StructureRepresentation = Literal["ECFP", "Graph", "LE", "Mordred", "OHE"]
+STRUCTURE_REPRESENTATIONS = ("ECFP", "Graph", "LE", "Mordred", "OHE")
 
 
 def _validate_feature_set(feature_set: str) -> FeatureSet:
@@ -219,7 +219,7 @@ def _structure_and_count_configurations(
     if _is_tree_model(model):
         return [
             (representation, None, None, None)
-            for representation in ("ECFP", "LE", "Mordred")
+            for representation in ("ECFP", "LE", "Mordred", "OHE")
         ]
     if model == "MGK":
         return [
@@ -261,7 +261,7 @@ def _score_file_stems(
     if feature_set == "structure_and_count":
         if structure_representation not in STRUCTURE_REPRESENTATIONS:
             return []
-        if structure_representation in {"LE", "Mordred"}:
+        if structure_representation in {"LE", "Mordred", "OHE"}:
             if not _is_tree_model(model) or use_gpu:
                 return []
             return [
@@ -1197,9 +1197,9 @@ def build_master_performance_data(
 
     ``feature_set="count_and_fingerprint"`` includes tree, GPytorchMAP,
     GpyroHMC, and MGK results trained on COUNT plus fingerprints.
-    ``feature_set="structure_and_count"`` extends that comparison with LE and
-    Mordred tree-model results. Its ``structure_representation`` column marks
-    ECFP, Graph (MGK), LE, or Mordred for every row.
+    ``feature_set="structure_and_count"`` extends that comparison with LE,
+    Mordred, and OHE tree-model results. Its ``structure_representation``
+    column marks ECFP, Graph (MGK), LE, Mordred, or OHE for every row.
     ``feature_set="count_only"`` includes COUNT-only tree results and
     GPytorchMAP results for the Matern32, Matern52, and RBF count kernels with
     the ``sum`` and ``product`` mixing methods.
@@ -1445,33 +1445,33 @@ if __name__ == "__main__":
     # extract_feature_importance_stability()
 
     # Choose one feature set and a distinct output name:
-    # feature_set: FeatureSet = "count_and_graph"
+    feature_set: FeatureSet = "structure_and_count"
 
-    # output_name = {
-    #     "HDF": "Tree_HDF",
-    #     "structure_and_count": "Tree_and_GP_structure_and_count",
-    #     "count_and_fingerprint": "Tree_and_GP_count_and_fingerprint",
-    #     "count_and_graph": "MLP_GNN_GP_SNGP_count_and_graph",
-    #     "count_only": "Tree_and_GP_COUNT_only",
-    #     "random_count_permutation": "GP_random_count_permutation",
-    #     "random_fp_permutation": "GP_random_fp_permutation",
-    #     "unique_fp_permutation": "GP_unique_fp_permutation",
-    # }[feature_set]
-
-    # build_master_performance_data(
-    #     save_path=RESULTS / "master_performance_data" / output_name,
-    #     score_metrics=DEFAULT_SCORE_METRICS,
-    #     feature_set=feature_set,
-    # )
-
-    ood_type: OODType = "continuous_cluster_OOD"
     output_name = {
-        "structure_cluster_OOD": "Tree_GP_MLP_structure_cluster_OOD",
-        "continuous_cluster_OOD": "Tree_GP_MLP_continuous_cluster_OOD",
-    }[ood_type]
+        "HDF": "Tree_HDF",
+        "structure_and_count": "Tree_and_GP_structure_and_count",
+        "count_and_fingerprint": "Tree_and_GP_count_and_fingerprint",
+        "count_and_graph": "MLP_GNN_GP_SNGP_count_and_graph",
+        "count_only": "Tree_and_GP_COUNT_only",
+        "random_count_permutation": "GP_random_count_permutation",
+        "random_fp_permutation": "GP_random_fp_permutation",
+        "unique_fp_permutation": "GP_unique_fp_permutation",
+    }[feature_set]
 
-    build_master_ood_performance_data(
-        save_path=RESULTS / "master_ood_performance_data" / output_name,
-        score_metrics=DEFAULT_OOD_SCORE_METRICS,
-        ood_type=ood_type,
+    build_master_performance_data(
+        save_path=RESULTS / "master_performance_data" / output_name,
+        score_metrics=DEFAULT_SCORE_METRICS,
+        feature_set=feature_set,
     )
+
+    # ood_type: OODType = "continuous_cluster_OOD"
+    # output_name = {
+    #     "structure_cluster_OOD": "Tree_GP_MLP_structure_cluster_OOD",
+    #     "continuous_cluster_OOD": "Tree_GP_MLP_continuous_cluster_OOD",
+    # }[ood_type]
+
+    # build_master_ood_performance_data(
+    #     save_path=RESULTS / "master_ood_performance_data" / output_name,
+    #     score_metrics=DEFAULT_OOD_SCORE_METRICS,
+    #     ood_type=ood_type,
+    # )

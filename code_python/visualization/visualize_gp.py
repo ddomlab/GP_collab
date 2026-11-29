@@ -3419,6 +3419,7 @@ def plot_hybridization_mean_std_comparison(
     y_label: Optional[str] = None,
     x_tick_rotation: int = 30,
     y_lim: Optional[tuple] = None,
+    y_max_iqr_factor: Optional[float] = None,
     show_values: bool = True,
     gradient_bars: bool = True,
     show: bool = True,
@@ -3440,8 +3441,33 @@ def plot_hybridization_mean_std_comparison(
     Set ``runtime_folds`` to divide stored runtimes by their fold count and
     ``runtime_unit="minutes"`` (or ``"min"``) to convert seconds to minutes.
     Both conversions occur before aggregation. Set ``log_y=True`` for positive
-    means on a logarithmic axis.
+    means on a logarithmic axis. Set ``y_max_iqr_factor`` to limit the visible
+    upper range to Q3 + factor * IQR of the task values. Bars or error bars
+    above that range are clipped and annotated with their actual mean.
     """
+    if y_lim is not None and (
+        len(y_lim) != 2
+        or not np.isfinite(y_lim).all()
+        or not y_lim[0] < y_lim[1]
+    ):
+        raise ValueError(
+            "y_lim must contain two finite values with lower < upper."
+        )
+    if y_max_iqr_factor is not None:
+        y_max_iqr_factor = float(y_max_iqr_factor)
+        if not np.isfinite(y_max_iqr_factor) or y_max_iqr_factor <= 0:
+            raise ValueError(
+                "y_max_iqr_factor must be a positive finite number."
+            )
+        if y_lim is not None:
+            raise ValueError(
+                "Use either y_lim or y_max_iqr_factor, not both."
+            )
+        if log_y:
+            raise ValueError(
+                "y_max_iqr_factor cannot currently be combined with log_y."
+            )
+
     runtime_unit = {"s": "seconds", "sec": "seconds", "min": "minutes"}.get(
         runtime_unit, runtime_unit
     )
@@ -3625,6 +3651,16 @@ def plot_hybridization_mean_std_comparison(
             edge_linewidth=0,
         )
 
+    if log_y and y_lim is None:
+        # Bars on a logarithmic axis cannot start at zero.  Use the same
+        # positive floor that bounds the lower error bars as the visible axis
+        # baseline; otherwise Matplotlib's bar autoscaling can extend several
+        # decades below the bars and make them appear truncated or floating.
+        error_top = float(np.max(mean_values + std_values))
+        log_span = np.log10(error_top / bar_bottom)
+        upper_padding = 10.0 ** max(0.05 * log_span, 0.05)
+        ax.set_ylim(bar_bottom, error_top * upper_padding)
+
     ax.set_xticks(x_positions)
     ax.set_xticklabels(
         summary_df[x_col],
@@ -3642,10 +3678,62 @@ def plot_hybridization_mean_std_comparison(
     ax.tick_params(axis="both", labelsize=fontsize - 2)
     if y_lim is not None:
         ax.set_ylim(*y_lim)
+    elif y_max_iqr_factor is not None:
+        finite_task_values = pd.to_numeric(
+            task_values[metric],
+            errors="coerce",
+        ).to_numpy(dtype=float)
+        finite_task_values = finite_task_values[
+            np.isfinite(finite_task_values)
+        ]
+        first_quartile, third_quartile = np.percentile(
+            finite_task_values,
+            [25, 75],
+        )
+        upper_fence = third_quartile + y_max_iqr_factor * (
+            third_quartile - first_quartile
+        )
+        upper_extents = mean_values + std_values
+        robust_upper = max(
+            0.0,
+            min(float(np.max(upper_extents)), float(upper_fence)),
+        )
+        lower_limit = min(0.0, float(np.min(finite_task_values)))
+        data_span = robust_upper - lower_limit
+        if data_span <= 0:
+            data_span = max(abs(robust_upper), abs(lower_limit), 1.0)
+        padding = 0.06 * data_span
+        displayed_lower = (
+            lower_limit - padding if lower_limit < 0 else 0.0
+        )
+        ax.set_ylim(displayed_lower, robust_upper + padding)
+
+    lower, upper = ax.get_ylim()
+    error_tops = mean_values + std_values
+    has_clipped_upper_range = (
+        y_lim is not None or y_max_iqr_factor is not None
+    )
+    if has_clipped_upper_range:
+        for bar, row, error_top in zip(
+            bars,
+            summary_df.itertuples(index=False),
+            error_tops,
+        ):
+            if error_top <= upper:
+                continue
+            ax.annotate(
+                f"↑ {row.mean:.3g}",
+                xy=(bar.get_x() + bar.get_width() / 2, upper),
+                xytext=(0, -3),
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                fontsize=fontsize - 2,
+                fontweight="bold",
+                clip_on=True,
+            )
 
     if show_values:
-        lower, upper = ax.get_ylim()
-        error_tops = mean_values + std_values
         if log_y:
             label_factor = (upper / lower) ** 0.02
             label_positions = error_tops * label_factor
@@ -3657,6 +3745,8 @@ def plot_hybridization_mean_std_comparison(
         for bar, row, label_y in zip(
             bars, summary_df.itertuples(index=False), label_positions
         ):
+            if has_clipped_upper_range and label_y > upper:
+                continue
             ax.text(
                 bar.get_x() + bar.get_width() / 2,
                 label_y,
@@ -3664,9 +3754,9 @@ def plot_hybridization_mean_std_comparison(
                 ha="center",
                 va="bottom",
                 fontsize=fontsize - 2,
-                clip_on=log_y and y_lim is not None,
+                clip_on=has_clipped_upper_range,
             )
-        if not log_y or y_lim is None:
+        if y_lim is None and y_max_iqr_factor is None:
             ax.set_ylim(lower, max(upper, required_upper))
 
     plt.tight_layout()
@@ -6304,42 +6394,43 @@ if __name__ == "__main__":
 
     plot_hybridization_profile_comparison(
         df=result_df,
-        model="GpyroHMC",
-        metric="Running time (GPU)",
-        fp_kernels=["Matern32"],
-        count_kernels=["Matern32"],
+        model="GpytorchMAP",
+        metric="OOF_nll",
+        fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
+        count_kernels=["Matern32", "Matern52", "RBF"],
         mixing_methods=[
             "sum",
             "product",
             "(count:+)x(fp:x)",
             "(count:x)+(fp:x)",
         ],
-        y_label="Profile AUC of Running Time",
+        y_label="Profile AUC of NLL (OOF)",
         fontsize=16,
         figsize=(6, 5),
         save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-        file_name="RunningTime_GpyroHMC_TanimotoMatern32_Matern32_Bitwise_hybridization_profile_comparison_avg_over_config.png",
+        file_name="NLLOOF_GpytorchMAP_SK_hybridization_profile_comparison_avg_over_config.png",
     )
 
 
     plot_hybridization_mean_std_comparison(
         df=result_df,
-        model="GpyroHMC",
-        metric="Running time (GPU)",
-        fp_kernels=["Matern32"],
-        count_kernels=["Matern32"],
+        model="GpytorchMAP",
+        metric="OOF_nll",
+        fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
+        count_kernels=["Matern32", "Matern52", "RBF"],
         mixing_methods=[
             "sum",
             "product",
             "(count:+)x(fp:x)",
             "(count:x)+(fp:x)",
         ],
-        log_y=True,
-        show_values=False,
-        runtime_folds=5,
+        # log_y=True,
+        # show_values=False,
+        # runtime_folds=5,
+        y_lim=(0, 5),
         fontsize=16,
         figsize=(6, 5),
-        y_label="Running Time (S)",
+        y_label="NLL (OOF)",
         save_dir=(
             HERE
             / "result_analysis"
@@ -6348,7 +6439,7 @@ if __name__ == "__main__":
             / "overall"
         ),
         file_name=(
-            "RunningTime_GpyroHMC_Bitwise_hybridization.png" ),
+            "NLLOOF_GpytorchMAP_SK_hybridization.png" ),
     )
 
     # plot_hybridization_mean_std_comparison(

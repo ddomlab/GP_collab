@@ -10,7 +10,17 @@ import pandas as pd
 import seaborn as sns
 from sklearn.metrics import auc
 
-from visualization_setting import apply_vertical_bar_gradients, ensure_long_path
+from generate_master_results import (
+    DEFAULT_SCORE_METRICS,
+    _load_score_file,
+    _master_row,
+    _structure_and_count_configurations,
+)
+from visualization_setting import (
+    TREE_MODELS,
+    apply_vertical_bar_gradients,
+    ensure_long_path,
+)
 from visualize_gp import (
     _add_datapoint_counts,
     _display_model_name,
@@ -23,9 +33,15 @@ from visualize_gp import (
 
 HERE = Path(__file__).resolve().parent
 MASTER_DATA = HERE.parent.parent / "results" / "master_performance_data"
+POLYMER_ELECTROLYTE_PAPER = (
+    "Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery"
+)
+POLYMER_ELECTROLYTE_TARGET = "target_conductivity"
+POLYMER_ELECTROLYTE_N_DATAPOINTS = 10_114
 
 DEFAULT_STRUCTURE_REPRESENTATION_ORDER = [
     "No Fingerprint",
+    "OHE",
     "ECFP",
     "Graph",
     "LE",
@@ -33,6 +49,7 @@ DEFAULT_STRUCTURE_REPRESENTATION_ORDER = [
     "HDF2_256bit",
 ]
 STRUCTURE_REPRESENTATION_COLORS = {
+    "OHE": "#8c6bb1",          # purple
     "LE": "#59a89c",           # teal
     "ECFP": "#f0c571",         # gold
     "Mordred": "#e02b35",      # red
@@ -836,6 +853,48 @@ def plot_structure_representation_mean_std_comparison(
     return summary
 
 
+def _add_polymer_electrolyte_grid_results(df: pd.DataFrame) -> pd.DataFrame:
+    """Load conductivity tree results directly from the training outputs."""
+    paper = POLYMER_ELECTROLYTE_PAPER
+    target = POLYMER_ELECTROLYTE_TARGET
+    paper_dir = MASTER_DATA.parent / paper / target
+    rows = []
+    for model in sorted(TREE_MODELS):
+        for representation, _, _, _ in _structure_and_count_configurations(model):
+            scores, score_path = _load_score_file(
+                paper_dir,
+                model,
+                "structure_and_count",
+                structure_representation=representation,
+            )
+            if score_path is not None:
+                rows.append(
+                    _master_row(
+                        paper=paper,
+                        target=target,
+                        model=model,
+                        fp_kernel=None,
+                        count_kernel=None,
+                        mixing_method=None,
+                        score_metrics=DEFAULT_SCORE_METRICS,
+                        data=scores,
+                        score_path=score_path,
+                        use_gpu=False,
+                        structure_representation=representation,
+                    )
+                )
+    if not rows:
+        return df
+
+    conductivity = pd.DataFrame(rows, dtype=object)
+    keys = ["paper", "target", "model", "structure_representation"]
+    existing = df.set_index(keys).index
+    new = conductivity.set_index(keys).index
+    return pd.concat(
+        [df.loc[~existing.isin(new)], conductivity], ignore_index=True
+    )
+
+
 def plot_structure_representation_performance_by_target_grid(
     df: pd.DataFrame,
     model: Any = None,
@@ -858,6 +917,7 @@ def plot_structure_representation_performance_by_target_grid(
     high_quality: bool = False,
     save_dir: Optional[Path] = HERE / "result_analysis",
     file_name: Optional[str] = None,
+    include_polymer_electrolyte: bool = False,
 ) -> pd.DataFrame:
     """Plot representation performance for every dataset-target in one grid.
 
@@ -870,6 +930,8 @@ def plot_structure_representation_performance_by_target_grid(
     ``figsize`` specifies the size of one subplot, rather than the size of the
     complete figure. The returned table contains the plotted summary values,
     datapoint counts, and the shared output path.
+    Set ``include_polymer_electrolyte=True`` to add the local conductivity
+    results from RF, XGBR, and NGB.
     """
     if ncols < 1:
         raise ValueError("ncols must be at least 1.")
@@ -883,6 +945,8 @@ def plot_structure_representation_performance_by_target_grid(
                 "y_lim must contain two finite values with lower < upper."
             )
 
+    if include_polymer_electrolyte:
+        df = _add_polymer_electrolyte_grid_results(df)
     df = _filter_kernel_triples(df, kernel_triples, keep_missing=True)
     filtered_df, representation_order = _filter_structure_representations(
         df,
@@ -939,7 +1003,18 @@ def plot_structure_representation_performance_by_target_grid(
     )[metric].agg(mean="mean", std="std", n_tasks="count")
     summary["std"] = summary["std"].fillna(0.0)
     summary["metric"] = metric
-    summary = _add_datapoint_counts(summary)
+    conductivity = summary["dataset"].eq(POLYMER_ELECTROLYTE_PAPER) & summary[
+        "target"
+    ].eq(POLYMER_ELECTROLYTE_TARGET)
+    summary = pd.concat(
+        [
+            _add_datapoint_counts(summary.loc[~conductivity]),
+            summary.loc[conductivity].assign(
+                **{"n datapoints": POLYMER_ELECTROLYTE_N_DATAPOINTS}
+            ),
+        ],
+        ignore_index=True,
+    )
 
     representation_rank = {
         representation: position
@@ -1728,7 +1803,8 @@ if __name__ == "__main__":
 
     STRUCTURE_REPRESENTATION_ORDER = [
         "No Fingerprint",
-        "LE",
+        "OHE",
+        # "LE",
         "ECFP",
         "Mordred",
         "HDF2_256bit",
@@ -1747,23 +1823,23 @@ if __name__ == "__main__":
     #     file_name=f"R2OOF.png",
     # )
     # for x in ["RF", "XGBR", "NGB"]:
-    #     plot_structure_representation_mean_std_comparison(
-    #         structure_results,
-    #         metric="OOF_R2",
-    #         model=[x],
-    #         structure_representations=STRUCTURE_REPRESENTATION_ORDER,
-    #         y_label="R² (OOF)",
-    #         y_lim=(0, 1.05),
-    #         fontsize=17,
-    #         figsize=(7, 5),
-    #         show=False,
-    #         save_dir=(
-    #             RESULTS
-    #             / "average_performance"
-    #             / "strcuture_representation_comparison"
-    #         ),
-    #         file_name=f"R2OOF_{x}.png",
-    #     )
+    # plot_structure_representation_mean_std_comparison(
+    #     structure_results,
+    #     metric="OOF_R2",
+    #     model=["RF", "XGBR", "NGB"],
+    #     structure_representations=STRUCTURE_REPRESENTATION_ORDER,
+    #     y_label="R² (OOF)",
+    #     y_lim=(0, 1.05),
+    #     fontsize=17,
+    #     figsize=(7, 5),
+    #     show=False,
+    #     save_dir=(
+    #         RESULTS
+    #         / "average_performance"
+    #         / "strcuture_representation_comparison"
+    #     ),
+    #     file_name=f"R2OOF.png",
+    # )
     # for x in ["RF", "XGBR", "NGB"]:
     #     plot_structure_representation_performance_by_target_grid(
     #         structure_results,
@@ -1785,24 +1861,26 @@ if __name__ == "__main__":
     #         file_name=f"R2OOF_{x}.png",
     #     )
     plot_structure_representation_performance_by_target_grid(
-            structure_results,
-            metric="OOF_R2",
-            model=["RF", "XGBR", "NGB"],
-            structure_representations=STRUCTURE_REPRESENTATION_ORDER,
-            y_label="R² (OOF)",
-            y_lim=(0, 1.05),
-            ncols=3,
-            fontsize=16,
-            figsize=(7, 5),
-            show=False,
-            save_dir=(
-                RESULTS
-                / "average_performance"
-                / "strcuture_representation_comparison"
-                / "all_targets"
-            ),
-            file_name=f"R2OOF.png",
-        )
+        structure_results,
+        include_polymer_electrolyte=True,
+        metric="OOF_R2",
+        model=["RF", "XGBR", "NGB"],
+        structure_representations=STRUCTURE_REPRESENTATION_ORDER,
+        y_label="R² (OOF)",
+        y_lim=(0, 1.05),
+        ncols=3,
+        fontsize=16,
+        figsize=(7, 5),
+        show=False,
+        save_dir=(
+            RESULTS
+            / "average_performance"
+            / "strcuture_representation_comparison"
+            / "all_targets"
+        ),
+        file_name="R2OOF.png",
+    )
+
     # plot_structure_representation_profile_heatmap(
     #     structure_results,
     #     metric="OOF_R2",
