@@ -1,0 +1,61 @@
+Data filtering and preprocessing took 0.01 seconds.
+Running seed: 6
+Running seed: 13
+Running seed: 42
+Average scores:	 rmse: 0.49±0.02	 r2: 0.92±0.01
+Filename: (LE-COUNT)_RF_hypOFF_Standard_Standard
+
+------------------------------------------------------------
+Sender: LSF System <lsfadmin@c003n03>
+Subject: Job 554974: <tree_missing_20261128_7> in cluster <Hazel> Done
+
+Job <tree_missing_20261128_7> was submitted from host <login02.hpc.ncsu.edu> by user <sdehgha2> in cluster <Hazel> at Sat Nov 28 12:47:37 2026
+Job was executed on host(s) <6*c003n03>, in queue <single_chassis>, as user <sdehgha2> in cluster <Hazel> at Sat Nov 28 12:47:38 2026
+</home/sdehgha2> was used as the home directory.
+</share/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP> was used as the working directory.
+Started at Sat Nov 28 12:47:38 2026
+Terminated at Sat Nov 28 20:16:50 2026
+Results reported at Sat Nov 28 20:16:50 2026
+
+Your job looked like:
+
+------------------------------------------------------------
+# LSBATCH: User input
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_missing_20261128_7"
+#BSUB -o "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261128/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/RF_LE_cleaned_poly_Electrolyte_conductivity_CPU.out"
+#BSUB -e "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261128/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/RF_LE_cleaned_poly_Electrolyte_conductivity_CPU.err"
+
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_numerical.py --regressor_type "RF"                                       --representation "LE"                                       --dataset "cleaned_poly_Electrolyte_conductivity"                                       --paper "Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery"                                       --target_features "conductivity"
+
+------------------------------------------------------------
+
+Successfully completed.
+
+Resource usage summary:
+
+    CPU time :                                   130709.43 sec.
+    Max Memory :                                 4 GB
+    Average Memory :                             3.96 GB
+    Total Requested Memory :                     32.00 GB
+    Delta Memory :                               28.00 GB
+    Max Swap :                                   -
+    Max Processes :                              12
+    Max Threads :                                15
+    Run time :                                   26972 sec.
+    Turnaround time :                            26953 sec.
+
+The output (if any) is above this job summary.
+
+
+
+PS:
+
+Read file </share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261128/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/RF_LE_cleaned_poly_Electrolyte_conductivity_CPU.err> for stderr output of this job.
+
