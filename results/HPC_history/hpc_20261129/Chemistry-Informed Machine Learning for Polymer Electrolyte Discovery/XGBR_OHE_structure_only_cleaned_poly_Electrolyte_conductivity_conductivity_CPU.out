@@ -1,0 +1,61 @@
+Data filtering and preprocessing took 0.02 seconds.
+Running seed: 6
+Running seed: 13
+Running seed: 42
+Average scores:	 rmse: 1.23±0.02	 r2: 0.52±0.02
+Filename: (OHE)_XGBR_hypOFF_Standard_Standard
+
+------------------------------------------------------------
+Sender: LSF System <lsfadmin@c013n03>
+Subject: Job 556027: <tree_structure_only_XGBR_OHE_20261129_197> in cluster <Hazel> Done
+
+Job <tree_structure_only_XGBR_OHE_20261129_197> was submitted from host <login04> by user <sdehgha2> in cluster <Hazel> at Sun Nov 29 14:40:43 2026
+Job was executed on host(s) <6*c013n03>, in queue <single_chassis>, as user <sdehgha2> in cluster <Hazel> at Sun Nov 29 17:46:18 2026
+</home/sdehgha2> was used as the home directory.
+</share/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP> was used as the working directory.
+Started at Sun Nov 29 17:46:18 2026
+Terminated at Sun Nov 29 17:54:22 2026
+Results reported at Sun Nov 29 17:54:22 2026
+
+Your job looked like:
+
+------------------------------------------------------------
+# LSBATCH: User input
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_structure_only_XGBR_OHE_20261129_197"
+#BSUB -o "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/XGBR_OHE_structure_only_cleaned_poly_Electrolyte_conductivity_conductivity_CPU.out"
+#BSUB -e "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/XGBR_OHE_structure_only_cleaned_poly_Electrolyte_conductivity_conductivity_CPU.err"
+
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_only.py --regressor_type XGBR --representation OHE --dataset cleaned_poly_Electrolyte_conductivity --paper Chemistry-Informed\ Machine\ Learning\ for\ Polymer\ Electrolyte\ Discovery --target_features conductivity 
+
+------------------------------------------------------------
+
+Successfully completed.
+
+Resource usage summary:
+
+    CPU time :                                   2225.26 sec.
+    Max Memory :                                 4 GB
+    Average Memory :                             3.00 GB
+    Total Requested Memory :                     32.00 GB
+    Delta Memory :                               28.00 GB
+    Max Swap :                                   -
+    Max Processes :                              12
+    Max Threads :                                15
+    Run time :                                   491 sec.
+    Turnaround time :                            11619 sec.
+
+The output (if any) is above this job summary.
+
+
+
+PS:
+
+Read file </share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery/XGBR_OHE_structure_only_cleaned_poly_Electrolyte_conductivity_conductivity_CPU.err> for stderr output of this job.
+

@@ -1,0 +1,55 @@
+
+------------------------------------------------------------
+Sender: LSF System <lsfadmin@c002n02>
+Subject: Job 555874: <tree_structure_only_XGBR_HDF_depth2_512bit_20261129_44> in cluster <Hazel> Exited
+
+Job <tree_structure_only_XGBR_HDF_depth2_512bit_20261129_44> was submitted from host <login04> by user <sdehgha2> in cluster <Hazel> at Sun Nov 29 14:39:41 2026
+Job was executed on host(s) <6*c002n02>, in queue <single_chassis>, as user <sdehgha2> in cluster <Hazel> at Sun Nov 29 15:39:54 2026
+</home/sdehgha2> was used as the home directory.
+</share/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP> was used as the working directory.
+Started at Sun Nov 29 15:39:54 2026
+Terminated at Sun Nov 29 15:40:15 2026
+Results reported at Sun Nov 29 15:40:15 2026
+
+Your job looked like:
+
+------------------------------------------------------------
+# LSBATCH: User input
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_structure_only_XGBR_HDF_depth2_512bit_20261129_44"
+#BSUB -o "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery/XGBR_HDF_depth2_512bit_structure_only_separation_data_imputed_log__Separation_factor__CPU.out"
+#BSUB -e "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery/XGBR_HDF_depth2_512bit_structure_only_separation_data_imputed_log__Separation_factor__CPU.err"
+
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_only.py --regressor_type XGBR --representation HDF --radius 2 --n_bits 512 --dataset separation_data_imputed --paper Machine\ Learning\ for\ Polymer\ Design\ to\ Enhance\ Pervaporation-Based\ Organic\ Recovery --target_features log\ \(Separation\ factor\) 
+
+------------------------------------------------------------
+
+Exited with exit code 1.
+
+Resource usage summary:
+
+    CPU time :                                   9.57 sec.
+    Max Memory :                                 -
+    Average Memory :                             -
+    Total Requested Memory :                     32.00 GB
+    Delta Memory :                               -
+    Max Swap :                                   -
+    Max Processes :                              5
+    Max Threads :                                6
+    Run time :                                   23 sec.
+    Turnaround time :                            3634 sec.
+
+The output (if any) is above this job summary.
+
+
+
+PS:
+
+Read file </share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Machine Learning for Polymer Design to Enhance Pervaporation-Based Organic Recovery/XGBR_HDF_depth2_512bit_structure_only_separation_data_imputed_log__Separation_factor__CPU.err> for stderr output of this job.
+

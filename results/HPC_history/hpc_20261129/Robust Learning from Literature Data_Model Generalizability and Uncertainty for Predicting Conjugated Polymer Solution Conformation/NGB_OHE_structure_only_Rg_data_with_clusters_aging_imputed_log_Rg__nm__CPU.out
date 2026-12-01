@@ -1,0 +1,61 @@
+Data filtering and preprocessing took 0.00 seconds.
+Running seed: 6
+Running seed: 13
+Running seed: 42
+Average scores:	 rmse: 0.55±0.04	 r2: 0.16±0.08
+Filename: (OHE)_NGB_hypOFF_Standard_Standard
+
+------------------------------------------------------------
+Sender: LSF System <lsfadmin@c002n02>
+Subject: Job 555923: <tree_structure_only_NGB_OHE_20261129_93> in cluster <Hazel> Done
+
+Job <tree_structure_only_NGB_OHE_20261129_93> was submitted from host <login04> by user <sdehgha2> in cluster <Hazel> at Sun Nov 29 14:40:01 2026
+Job was executed on host(s) <6*c002n02>, in queue <single_chassis>, as user <sdehgha2> in cluster <Hazel> at Sun Nov 29 16:28:56 2026
+</home/sdehgha2> was used as the home directory.
+</share/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP> was used as the working directory.
+Started at Sun Nov 29 16:28:56 2026
+Terminated at Sun Nov 29 16:29:46 2026
+Results reported at Sun Nov 29 16:29:46 2026
+
+Your job looked like:
+
+------------------------------------------------------------
+# LSBATCH: User input
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_structure_only_NGB_OHE_20261129_93"
+#BSUB -o "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Robust Learning from Literature Data_Model Generalizability and Uncertainty for Predicting Conjugated Polymer Solution Conformation/NGB_OHE_structure_only_Rg_data_with_clusters_aging_imputed_log_Rg__nm__CPU.out"
+#BSUB -e "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Robust Learning from Literature Data_Model Generalizability and Uncertainty for Predicting Conjugated Polymer Solution Conformation/NGB_OHE_structure_only_Rg_data_with_clusters_aging_imputed_log_Rg__nm__CPU.err"
+
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_only.py --regressor_type NGB --representation OHE --dataset Rg\ data\ with\ clusters\ aging\ imputed --paper Robust\ Learning\ from\ Literature\ Data_Model\ Generalizability\ and\ Uncertainty\ for\ Predicting\ Conjugated\ Polymer\ Solution\ Conformation --target_features log\ Rg\ \(nm\) 
+
+------------------------------------------------------------
+
+Successfully completed.
+
+Resource usage summary:
+
+    CPU time :                                   103.00 sec.
+    Max Memory :                                 3 GB
+    Average Memory :                             -
+    Total Requested Memory :                     32.00 GB
+    Delta Memory :                               29.00 GB
+    Max Swap :                                   -
+    Max Processes :                              12
+    Max Threads :                                15
+    Run time :                                   71 sec.
+    Turnaround time :                            6585 sec.
+
+The output (if any) is above this job summary.
+
+
+
+PS:
+
+Read file </share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Robust Learning from Literature Data_Model Generalizability and Uncertainty for Predicting Conjugated Polymer Solution Conformation/NGB_OHE_structure_only_Rg_data_with_clusters_aging_imputed_log_Rg__nm__CPU.err> for stderr output of this job.
+

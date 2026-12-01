@@ -1,0 +1,61 @@
+Data filtering and preprocessing took 0.06 seconds.
+Running seed: 6
+Running seed: 13
+Running seed: 42
+Average scores:	 rmse: 2.09±0.15	 r2: 0.54±0.07
+Filename: (ECFP3_count_512)_XGBR_hypOFF_Standard_Standard
+
+------------------------------------------------------------
+Sender: LSF System <lsfadmin@c002n02>
+Subject: Job 555835: <tree_structure_only_XGBR_ECFP_20261129_5> in cluster <Hazel> Done
+
+Job <tree_structure_only_XGBR_ECFP_20261129_5> was submitted from host <login04> by user <sdehgha2> in cluster <Hazel> at Sun Nov 29 14:39:25 2026
+Job was executed on host(s) <6*c002n02>, in queue <single_chassis>, as user <sdehgha2> in cluster <Hazel> at Sun Nov 29 14:50:08 2026
+</home/sdehgha2> was used as the home directory.
+</share/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP> was used as the working directory.
+Started at Sun Nov 29 14:50:08 2026
+Terminated at Sun Nov 29 14:50:57 2026
+Results reported at Sun Nov 29 14:50:57 2026
+
+Your job looked like:
+
+------------------------------------------------------------
+# LSBATCH: User input
+#BSUB -n 6
+#BSUB -W 20:00
+#BSUB -R span[hosts=1]
+#BSUB -R "rusage[mem=32GB]"
+#BSUB -J "tree_structure_only_XGBR_ECFP_20261129_5"
+#BSUB -o "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices/XGBR_ECFP_structure_only_Beyond_molecular_structure_seifrid_imputed_calculated_PCE_____CPU.out"
+#BSUB -e "/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices/XGBR_ECFP_structure_only_Beyond_molecular_structure_seifrid_imputed_calculated_PCE_____CPU.err"
+
+source ~/.bashrc
+conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
+
+python ../train_structure_only.py --regressor_type XGBR --representation ECFP --dataset Beyond\ molecular\ structure_seifrid_imputed --paper Beyond\ molecular\ structure_\ critically\ assessing\ machine\ learning\ for\ designing\ organic\ photovoltaic\ materials\ and\ devices --target_features calculated\ PCE\ \(%\) 
+
+------------------------------------------------------------
+
+Successfully completed.
+
+Resource usage summary:
+
+    CPU time :                                   79.76 sec.
+    Max Memory :                                 4 GB
+    Average Memory :                             1.00 GB
+    Total Requested Memory :                     32.00 GB
+    Delta Memory :                               28.00 GB
+    Max Swap :                                   -
+    Max Processes :                              12
+    Max Threads :                                15
+    Run time :                                   50 sec.
+    Turnaround time :                            692 sec.
+
+The output (if any) is above this job summary.
+
+
+
+PS:
+
+Read file </share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_20261129/Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices/XGBR_ECFP_structure_only_Beyond_molecular_structure_seifrid_imputed_calculated_PCE_____CPU.err> for stderr output of this job.
+
