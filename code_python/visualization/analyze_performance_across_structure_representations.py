@@ -38,9 +38,10 @@ POLYMER_ELECTROLYTE_PAPER = (
 )
 POLYMER_ELECTROLYTE_TARGET = "target_conductivity"
 POLYMER_ELECTROLYTE_N_DATAPOINTS = 10_114
+COUNT_ONLY_REPRESENTATION = "No Fingerprint"
 
 DEFAULT_STRUCTURE_REPRESENTATION_ORDER = [
-    "No Fingerprint",
+    COUNT_ONLY_REPRESENTATION,
     "OHE",
     "ECFP",
     "Graph",
@@ -54,7 +55,7 @@ STRUCTURE_REPRESENTATION_COLORS = {
     "ECFP": "#f0c571",         # gold
     "Mordred": "#e02b35",      # red
     "HDF2_256bit": "#082a54",  # dark blue
-    "No Fingerprint": "#808080",  # gray
+    COUNT_ONLY_REPRESENTATION: "#808080",  # gray
 }
 STRUCTURE_REPRESENTATION_DISPLAY_NAMES = {
     "HDF2_256bit": "HDF",
@@ -114,7 +115,7 @@ def add_hdf_configuration_to_structure_results(
 def add_no_fingerprint_to_structure_results(
     structure_df: pd.DataFrame,
     count_only_df: pd.DataFrame,
-    representation_label: str = "No Fingerprint",
+    representation_label: str = COUNT_ONLY_REPRESENTATION,
 ) -> pd.DataFrame:
     """Append COUNT-only results as a molecular-representation baseline."""
     column = "structure_representation"
@@ -860,29 +861,33 @@ def _add_polymer_electrolyte_grid_results(df: pd.DataFrame) -> pd.DataFrame:
     paper_dir = MASTER_DATA.parent / paper / target
     rows = []
     for model in sorted(TREE_MODELS):
-        for representation, _, _, _ in _structure_and_count_configurations(model):
+        representations = [
+            representation
+            for representation, _, _, _ in _structure_and_count_configurations(model)
+        ]
+        for representation in [None, *representations]:
             scores, score_path = _load_score_file(
                 paper_dir,
                 model,
-                "structure_and_count",
+                "count_only" if representation is None else "structure_and_count",
                 structure_representation=representation,
             )
-            if score_path is not None:
-                rows.append(
-                    _master_row(
-                        paper=paper,
-                        target=target,
-                        model=model,
-                        fp_kernel=None,
-                        count_kernel=None,
-                        mixing_method=None,
-                        score_metrics=DEFAULT_SCORE_METRICS,
-                        data=scores,
-                        score_path=score_path,
-                        use_gpu=False,
-                        structure_representation=representation,
-                    )
-                )
+            if score_path is None:
+                continue
+            row = _master_row(
+                paper=paper,
+                target=target,
+                model=model,
+                fp_kernel=None,
+                count_kernel=None,
+                mixing_method=None,
+                score_metrics=DEFAULT_SCORE_METRICS,
+                data=scores,
+                score_path=score_path,
+                use_gpu=False,
+            )
+            row["structure_representation"] = representation or COUNT_ONLY_REPRESENTATION
+            rows.append(row)
     if not rows:
         return df
 
@@ -931,7 +936,7 @@ def plot_structure_representation_performance_by_target_grid(
     complete figure. The returned table contains the plotted summary values,
     datapoint counts, and the shared output path.
     Set ``include_polymer_electrolyte=True`` to add the local conductivity
-    results from RF, XGBR, and NGB.
+    results from RF, XGBR, and NGB, including the COUNT-only baseline.
     """
     if ncols < 1:
         raise ValueError("ncols must be at least 1.")
@@ -1802,7 +1807,7 @@ if __name__ == "__main__":
     )
 
     STRUCTURE_REPRESENTATION_ORDER = [
-        "No Fingerprint",
+        COUNT_ONLY_REPRESENTATION,
         "OHE",
         # "LE",
         "ECFP",

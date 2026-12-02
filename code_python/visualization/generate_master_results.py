@@ -99,6 +99,7 @@ TIME_COLUMNS = ["Running time (GPU)", "Running time (CPU)"]
 FeatureSet = Literal[
     "HDF",
     "count_only",
+    "structure_only",
     "count_and_fingerprint",
     "structure_and_count",
     "count_and_graph",
@@ -163,14 +164,26 @@ FEATURE_IMPORTANCE_STABILITY_RESULT_COLUMNS = [
     *FEATURE_IMPORTANCE_STABILITY_COLUMNS,
 ]
 OOD_MODELS = [*MODELS, *COUNT_AND_GRAPH_MODELS]
-StructureRepresentation = Literal["ECFP", "Graph", "LE", "Mordred", "OHE"]
-STRUCTURE_REPRESENTATIONS = ("ECFP", "Graph", "LE", "Mordred", "OHE")
+StructureRepresentation = Literal["ECFP", "Graph", "LE", "Mordred", "OHE", "HDF"]
+TREE_STRUCTURE_INPUTS: dict[StructureRepresentation, str] = {
+    "ECFP": "ECFP3_count_512",
+    "LE": "LE",
+    "Mordred": "Mordred",
+    "OHE": "OHE",
+}
+STRUCTURE_REPRESENTATIONS = (*TREE_STRUCTURE_INPUTS, "Graph")
+STRUCTURE_ONLY_EXTRA_TARGETS = {
+    "Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery": [
+        "target_conductivity"
+    ],
+}
 
 
 def _validate_feature_set(feature_set: str) -> FeatureSet:
     valid_feature_sets = {
         "HDF",
         "count_only",
+        "structure_only",
         "count_and_fingerprint",
         "structure_and_count",
         "count_and_graph",
@@ -219,7 +232,7 @@ def _structure_and_count_configurations(
     if _is_tree_model(model):
         return [
             (representation, None, None, None)
-            for representation in ("ECFP", "LE", "Mordred", "OHE")
+            for representation in TREE_STRUCTURE_INPUTS
         ]
     if model == "MGK":
         return [
@@ -245,7 +258,9 @@ def _score_file_stems(
     hdf_depth: Optional[int] = None,
     hdf_bits: Optional[int] = None,
 ) -> List[str]:
-    if feature_set == "HDF":
+    if feature_set == "HDF" or (
+        feature_set == "structure_only" and structure_representation == "HDF"
+    ):
         if (
             use_gpu
             or model not in HDF_MODELS
@@ -253,10 +268,19 @@ def _score_file_stems(
             or hdf_bits not in HDF_BITS
         ):
             return []
+        count_suffix = "-COUNT" if feature_set == "HDF" else ""
         return [
-            f"(HDF{hdf_depth}_{hdf_bits}bit-COUNT)_{model}"
+            f"(HDF{hdf_depth}_{hdf_bits}bit{count_suffix})_{model}"
             "_hypOFF_Standard_Standard_scores"
         ]
+
+    if feature_set == "structure_only":
+        if use_gpu or not _is_tree_model(model) or structure_representation is None:
+            return []
+        input_name = TREE_STRUCTURE_INPUTS.get(structure_representation)
+        if input_name is None:
+            return []
+        return [f"({input_name})_{model}_hypOFF_Standard_Standard_scores"]
 
     if feature_set == "structure_and_count":
         if structure_representation not in STRUCTURE_REPRESENTATIONS:
@@ -1200,6 +1224,9 @@ def build_master_performance_data(
     ``feature_set="structure_and_count"`` extends that comparison with LE,
     Mordred, and OHE tree-model results. Its ``structure_representation``
     column marks ECFP, Graph (MGK), LE, Mordred, or OHE for every row.
+    ``feature_set="structure_only"`` writes a CPU dataset for the ECFP, LE,
+    Mordred, and OHE tree-model runs without COUNT, including conductivity.
+    Available HDF-only runs are included with their depth and bit count.
     ``feature_set="count_only"`` includes COUNT-only tree results and
     GPytorchMAP results for the Matern32, Matern52, and RBF count kernels with
     the ``sum`` and ``product`` mixing methods.
@@ -1247,7 +1274,7 @@ def build_master_performance_data(
     devices = (
         ("GPU",)
         if feature_set in RANDOM_PERMUTATION_FEATURE_SETS
-        else ("CPU",) if feature_set == "HDF"
+        else ("CPU",) if feature_set in {"HDF", "structure_only"}
         else ("CPU", "GPU")
     )
     if feature_set == "count_only":
@@ -1256,32 +1283,46 @@ def build_master_performance_data(
         models = list(COUNT_AND_GRAPH_MODELS)
     elif feature_set == "HDF":
         models = list(HDF_MODELS)
+    elif feature_set == "structure_only":
+        models = [model for model in MODELS if _is_tree_model(model)]
     elif feature_set in RANDOM_PERMUTATION_FEATURE_SETS:
         models = RANDOM_PERMUTATION_MODELS
     else:
         models = MODELS
 
+    targets_by_paper = {
+        paper_name: paper_info["target"] for paper_name, paper_info in PAPER.items()
+    }
+    if feature_set == "structure_only":
+        targets_by_paper.update(STRUCTURE_ONLY_EXTRA_TARGETS)
+
     for device in devices:
         use_gpu = device == "GPU"
         rows = []
 
-        for paper_name, paper_info in PAPER.items():
-            for target in paper_info["target"]:
+        for paper_name, targets in targets_by_paper.items():
+            for target in targets:
                 paper_dir = RESULTS / paper_name / (
                     f"{target}_HDF" if feature_set == "HDF" else target
                 )
 
                 for model in models:
-                    if feature_set == "HDF":
+                    if feature_set in {"HDF", "structure_only"}:
+                        structure_representation = (
+                            "HDF" if feature_set == "structure_only" else None
+                        )
                         for hdf_depth in HDF_DEPTHS:
                             for hdf_bits in HDF_BITS:
                                 data, score_path = _load_score_file(
                                     paper_dir,
                                     model,
                                     feature_set,
+                                    structure_representation=structure_representation,
                                     hdf_depth=hdf_depth,
                                     hdf_bits=hdf_bits,
                                 )
+                                if feature_set == "structure_only" and score_path is None:
+                                    continue
                                 rows.append(
                                     _master_row(
                                         paper_name,
@@ -1294,13 +1335,15 @@ def build_master_performance_data(
                                         data,
                                         score_path,
                                         use_gpu=False,
+                                        structure_representation=structure_representation,
                                         hdf_depth=hdf_depth,
                                         hdf_bits=hdf_bits,
                                     )
                                 )
-                        continue
+                        if feature_set == "HDF":
+                            continue
 
-                    if feature_set == "structure_and_count":
+                    if feature_set in {"structure_only", "structure_and_count"}:
                         for (
                             structure_representation,
                             fp_kernel,
@@ -1427,9 +1470,9 @@ def build_master_performance_data(
             columns=_master_result_columns(
                 metrics,
                 include_structure_representation=(
-                    feature_set == "structure_and_count"
+                    feature_set in {"structure_only", "structure_and_count"}
                 ),
-                include_hdf_parameters=(feature_set == "HDF"),
+                include_hdf_parameters=(feature_set in {"HDF", "structure_only"}),
             ),
             dtype=object,
         )
@@ -1453,6 +1496,7 @@ if __name__ == "__main__":
         "count_and_fingerprint": "Tree_and_GP_count_and_fingerprint",
         "count_and_graph": "MLP_GNN_GP_SNGP_count_and_graph",
         "count_only": "Tree_and_GP_COUNT_only",
+        "structure_only": "Tree_structure_only",
         "random_count_permutation": "GP_random_count_permutation",
         "random_fp_permutation": "GP_random_fp_permutation",
         "unique_fp_permutation": "GP_unique_fp_permutation",
