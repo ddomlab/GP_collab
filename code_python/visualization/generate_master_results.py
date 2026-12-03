@@ -609,6 +609,7 @@ def _safe_oof_metric(
                 np.isfinite(y_true)
                 & np.isfinite(y_prediction)
                 & np.isfinite(y_standard_deviation)
+                & (y_standard_deviation > 0)
             )
             if valid_mask.sum() < 2:
                 return None
@@ -1488,7 +1489,7 @@ if __name__ == "__main__":
     # extract_feature_importance_stability()
 
     # Choose one feature set and a distinct output name:
-    feature_set: FeatureSet = "structure_and_count"
+    feature_set: FeatureSet = "count_and_fingerprint"
 
     output_name = {
         "HDF": "Tree_HDF",

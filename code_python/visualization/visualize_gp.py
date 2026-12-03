@@ -6187,7 +6187,14 @@ def load_overall_model_results(master_device: str = "GPU") -> pd.DataFrame:
 if __name__ == "__main__":
     master_device = "GPU"
     result_df = load_overall_model_results(master_device)
+    
+    permuted_fp_result = pd.read_pickle(
+        MASTER_DATA / f"GP_random_fp_permutation_{master_device}.pkl"
+    )
 
+    permuted_count_result = pd.read_pickle(
+        MASTER_DATA / f"GP_random_count_permutation_{master_device}.pkl"
+    )
     #"r2", "nll", "cvpp_ama", "ece"
     # for metric in ["feature_stability"]:
     #     tree_fi = "MDI"  # or "SHAP"
@@ -6391,56 +6398,103 @@ if __name__ == "__main__":
     #     file_name="R2OOF_GpyroHMC_SK_avg_over_config.png",
     # )
 
+    permutation_mixing_methods = [
+        "sum",
+        "product",
+        "(count:+)x(fp:+)",
+        "(count:x)+(fp:x)",
+    ]
+    for permutation, data in [
+        ("permuted_fp", permuted_fp_result),
+        ("permuted_count", permuted_count_result),
+    ]:
+        plot_hybridization_profile_comparison(
+            df=data,
+            model="GpytorchMAP",
+            metric="OOF_nll",
+            fp_kernels=["TanimotoMatern32"],
+            count_kernels=["Matern32"],
+            mixing_methods=permutation_mixing_methods,
+            y_label="Profile AUC of NLL (OOF)",
+            fontsize=16,
+            figsize=(6, 5),
+            y_lim=(0, 1),
+            save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
+            file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization_profile.png",
+        )
 
-    plot_hybridization_profile_comparison(
-        df=result_df,
-        model="GpytorchMAP",
-        metric="OOF_nll",
-        fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
-        count_kernels=["Matern32", "Matern52", "RBF"],
-        mixing_methods=[
-            "sum",
-            "product",
-            "(count:+)x(fp:x)",
-            "(count:x)+(fp:x)",
-        ],
-        y_label="Profile AUC of NLL (OOF)",
-        fontsize=16,
-        figsize=(6, 5),
-        save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-        file_name="NLLOOF_GpytorchMAP_SK_hybridization_profile_comparison_avg_over_config.png",
-    )
+        plot_hybridization_mean_std_comparison(
+            df=data,
+            model="GpytorchMAP",
+            metric="OOF_nll",
+            fp_kernels=["TanimotoMatern32"],
+            count_kernels=["Matern32"],
+            mixing_methods=permutation_mixing_methods,
+            fontsize=16,
+            figsize=(6, 5),
+            # y_lim=(0, .5),
+            y_label="NLL (OOF)",
+            save_dir=(
+                HERE
+                / "result_analysis"
+                / "average_performance"
+                / "hybridization_comparison"
+                / "overall"
+            ),
+            file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
+        )
 
 
-    plot_hybridization_mean_std_comparison(
-        df=result_df,
-        model="GpytorchMAP",
-        metric="OOF_nll",
-        fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
-        count_kernels=["Matern32", "Matern52", "RBF"],
-        mixing_methods=[
-            "sum",
-            "product",
-            "(count:+)x(fp:x)",
-            "(count:x)+(fp:x)",
-        ],
-        # log_y=True,
-        # show_values=False,
-        # runtime_folds=5,
-        y_lim=(0, 5),
-        fontsize=16,
-        figsize=(6, 5),
-        y_label="NLL (OOF)",
-        save_dir=(
-            HERE
-            / "result_analysis"
-            / "average_performance"
-            / "hybridization_comparison"
-            / "overall"
-        ),
-        file_name=(
-            "NLLOOF_GpytorchMAP_SK_hybridization.png" ),
-    )
+
+    # plot_hybridization_profile_comparison(
+    #     df=result_df,
+    #     model="GpytorchMAP",
+    #     metric="OOF_sharpness",
+    #     fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
+    #     count_kernels=["Matern32", "Matern52", "RBF"],
+    #     mixing_methods=[
+    #         "sum",
+    #         "product",
+    #         "(count:+)x(fp:x)",
+    #         "(count:x)+(fp:x)",
+    #     ],
+    #     y_label="Profile AUC of Sharpness (OOF)",
+    #     fontsize=16,
+    #     figsize=(6, 5),
+    #     save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
+    #     file_name="SHARPNESSOOF_GpytorchMAP_SK_hybridization_profile_comparison_avg_over_config.png",
+    # )
+
+
+    # plot_hybridization_mean_std_comparison(
+    #     df=result_df,
+    #     model="GpytorchMAP",
+    #     metric="OOF_sharpness",
+    #     fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
+    #     count_kernels=["Matern32", "Matern52", "RBF"],
+    #     mixing_methods=[
+    #         "sum",
+    #         "product",
+    #         "(count:+)x(fp:x)",
+    #         "(count:x)+(fp:x)",
+    #     ],
+    #     # log_y=True,
+    #     # show_values=False,
+    #     # runtime_folds=5,
+    #     # y_lim=(0, 5),
+    #     fontsize=16,
+    #     figsize=(6, 5),
+    #     y_label="Sharpness (OOF)",
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "average_performance"
+    #         / "hybridization_comparison"
+    #         / "overall"
+    #     ),
+    #     file_name=(
+    #         "SHARPNESSOOF_GpytorchMAP_SK_hybridization.png" ),
+    # )
 
     # plot_hybridization_mean_std_comparison(
     #     df=result_df,

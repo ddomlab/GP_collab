@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 import re
-from typing import Any, Mapping, Optional, Union
+from typing import Any, Iterable, Mapping, Optional, Union
 
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
@@ -219,6 +219,27 @@ def lighten_color(color: str, amount: float = 0.45) -> str:
         raise ValueError("amount must be between 0 and 1.")
     rgb = np.asarray(to_rgb(color), dtype=float)
     return to_hex(rgb + (1.0 - rgb) * amount)
+
+
+def hatch_best_bars(
+    bars: Iterable[Any],
+    values: Iterable[float],
+    colors: Iterable[Any],
+    *,
+    higher_is_better: bool,
+) -> None:
+    """Hatch the best finite bar, including ties."""
+    numeric_values = np.asarray(list(values), dtype=float)
+    finite_values = numeric_values[np.isfinite(numeric_values)]
+    if finite_values.size == 0:
+        return
+
+    best_value = finite_values.max() if higher_is_better else finite_values.min()
+    for bar, value, color in zip(bars, numeric_values, colors):
+        if np.isclose(value, best_value, rtol=1e-12, atol=1e-12):
+            bar.set_hatch("xxxxx")
+            bar.set_edgecolor(to_hex(np.asarray(to_rgb(color)) * 0.65))
+            bar.set_linewidth(0)
 
 
 def apply_vertical_bar_gradients(

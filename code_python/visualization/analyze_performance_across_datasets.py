@@ -13,7 +13,9 @@ import seaborn as sns
 from matplotlib.patches import Patch
 
 from visualization_setting import (
+    apply_vertical_bar_gradients,
     ensure_long_path,
+    hatch_best_bars,
     model_config_label as _model_config_label,
     model_config_sort_key as _model_config_sort_key,
     model_type_color as _model_type_color,
@@ -38,6 +40,92 @@ HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parent.parent / "results"
 MASTER_DATA = RESULTS / "master_performance_data"
 
+
+
+def _hybridization_scores(
+    df: pd.DataFrame,
+    metric: str,
+    model: Any,
+    fp_kernels: Any,
+    count_kernels: Any,
+    mixing_methods: Any,
+    kernel_triples: Any,
+) -> pd.DataFrame:
+    df = _filter_kernel_triples(df, kernel_triples, keep_missing=False)
+    plot_df = _expand_master_scores_for_profile(
+        df,
+        metric=metric,
+        model=model,
+        fp_kernels=fp_kernels,
+        count_kernels=count_kernels,
+        mixing_methods=mixing_methods,
+    )
+    if not plot_df.empty:
+        plot_df = plot_df.dropna(subset=["mixing method"]).copy()
+    if plot_df.empty:
+        raise ValueError(
+            f"No {metric} values found for model={model} with "
+            f"fp_kernels={fp_kernels}, count_kernels={count_kernels}, "
+            f"mixing_methods={mixing_methods}, and kernel_triples={kernel_triples}."
+        )
+
+    plot_df = _add_datapoint_counts(plot_df)
+    plot_df["hybridization method"] = plot_df["mixing method"].map(
+        lambda method: _mixing_method_label(method)
+        .replace("ΣF", "F")
+        .replace("ΠF", "F")
+    )
+    return plot_df
+
+
+def _summarize_hybridization_by_target(
+    plot_df: pd.DataFrame, metric: str, hue_col: str
+) -> pd.DataFrame:
+    # Give every selected kernel configuration equal weight, regardless of
+    # the number of repeat/fold scores stored for it.
+    configuration_group_cols = [
+        "dataset",
+        "target",
+        "n datapoints",
+        hue_col,
+        "hybridization method",
+        "model",
+        "fp kernel",
+        "count kernel",
+        "mixing method",
+    ]
+    configuration_group_cols = list(dict.fromkeys(configuration_group_cols))
+    configuration_df = (
+        plot_df.groupby(
+            configuration_group_cols,
+            dropna=False,
+            as_index=False,
+        )[metric]
+        .mean()
+        .copy()
+    )
+
+    summary_group_cols = list(dict.fromkeys([
+        "dataset",
+        "target",
+        "n datapoints",
+        hue_col,
+        "hybridization method",
+        "model",
+        "mixing method",
+    ]))
+    summary_df = (
+        configuration_df.groupby(summary_group_cols, dropna=False)[metric]
+        .agg(["mean", "std", "count"])
+        .reset_index()
+        .rename(columns={
+            "mean": f"{metric}_mean",
+            "std": f"{metric}_std",
+            "count": f"{metric}_count",
+        })
+    )
+    summary_df[f"{metric}_std"] = summary_df[f"{metric}_std"].fillna(0.0)
+    return summary_df
 
 
 def plot_hybridization_performance_vs_data_number(
@@ -75,33 +163,16 @@ def plot_hybridization_performance_vs_data_number(
     Set ``show_all_targets=False`` for the previous behavior: targets with the
     same datapoint count are combined, and error bars show the standard
     deviation across their dataset-target means.
+
+    ``y_lim`` sets the score-axis limits in either orientation. Bars or error
+    bars extending past the upper limit are marked with their mean.
     """
-    df = _filter_kernel_triples(df, kernel_triples, keep_missing=False)
     is_scalar_metric = (
         metric in df.columns
         and f"{metric}_seed_fold_scores" not in df.columns
     )
-    plot_df = _expand_master_scores_for_profile(
-        df,
-        metric=metric,
-        model=model,
-        fp_kernels=fp_kernels,
-        count_kernels=count_kernels,
-        mixing_methods=mixing_methods,
-    )
-    plot_df = plot_df.dropna(subset=["mixing method"]).copy()
-    if plot_df.empty:
-        raise ValueError(
-            f"No {metric} values found for model={model} with "
-            f"fp_kernels={fp_kernels}, count_kernels={count_kernels}, "
-            f"mixing_methods={mixing_methods}, and kernel_triples={kernel_triples}."
-        )
-
-    plot_df = _add_datapoint_counts(plot_df)
-    plot_df["hybridization method"] = plot_df["mixing method"].map(
-        lambda method: _mixing_method_label(method)
-        .replace("ΣF", "F")
-        .replace("ΠF", "F")
+    plot_df = _hybridization_scores(
+        df, metric, model, fp_kernels, count_kernels, mixing_methods, kernel_triples
     )
     selected_models = _selection_values(model)
     include_model = selected_models is None or len(selected_models) > 1
@@ -118,49 +189,7 @@ def plot_hybridization_performance_vs_data_number(
         )
 
     if show_all_targets:
-        # Give every selected kernel configuration equal weight, regardless of
-        # the number of repeat/fold scores stored for it.
-        configuration_group_cols = [
-            "dataset",
-            "target",
-            "n datapoints",
-            hue_col,
-            "hybridization method",
-            "model",
-            "fp kernel",
-            "count kernel",
-            "mixing method",
-        ]
-        configuration_group_cols = list(dict.fromkeys(configuration_group_cols))
-        configuration_df = (
-            plot_df.groupby(
-                configuration_group_cols,
-                dropna=False,
-                as_index=False,
-            )[metric]
-            .mean()
-            .copy()
-        )
-
-        summary_group_cols = list(dict.fromkeys([
-            "dataset",
-            "target",
-            "n datapoints",
-            hue_col,
-            "hybridization method",
-            "model",
-            "mixing method",
-        ]))
-        summary_df = (
-            configuration_df.groupby(summary_group_cols, dropna=False)[metric]
-            .agg(["mean", "std", "count"])
-            .reset_index()
-            .rename(columns={
-                "mean": f"{metric}_mean",
-                "std": f"{metric}_std",
-                "count": f"{metric}_count",
-            })
-        )
+        summary_df = _summarize_hybridization_by_target(plot_df, metric, hue_col)
         x_col = "dataset target"
         summary_df[x_col] = (
             summary_df["dataset"].astype(str)
@@ -207,7 +236,7 @@ def plot_hybridization_performance_vs_data_number(
             })
         )
         x_col = "n datapoints"
-    summary_df[f"{metric}_std"] = summary_df[f"{metric}_std"].fillna(0.0)
+        summary_df[f"{metric}_std"] = summary_df[f"{metric}_std"].fillna(0.0)
 
     selected_mixes = _selection_values(mixing_methods) or DEFAULT_MIXING_METHODS
     selected_models = selected_models or plot_df["model"].drop_duplicates().tolist()
@@ -323,13 +352,19 @@ def plot_hybridization_performance_vs_data_number(
     summary_lookup = summary_df.set_index([x_col, hue_col])[
         [f"{metric}_mean", f"{metric}_std"]
     ]
+    upper_limit = y_lim[1] if y_lim is not None else None
     max_label_value = None
     for hue_index, container in enumerate(ax.containers[:len(hue_order)]):
         hue_value = hue_order[hue_index]
-        for data_index, bar in enumerate(container.patches):
-            if data_index >= len(x_order):
-                continue
-            x_value = x_order[data_index]
+        for bar in container.patches:
+            group_position = (
+                bar.get_y() + bar.get_height() / 2
+                if show_all_targets
+                else bar.get_x() + bar.get_width() / 2
+            )
+            # Seaborn can omit bars for missing groups. Use the categorical
+            # position to match each bar to its summary row.
+            x_value = x_order[round(group_position)]
             if (x_value, hue_value) not in summary_lookup.index:
                 continue
 
@@ -340,12 +375,10 @@ def plot_hybridization_performance_vs_data_number(
                 continue
 
             if show_all_targets:
-                score_position = bar.get_x() + bar.get_width()
-                target_position = bar.get_y() + bar.get_height() / 2
                 if std_value > 0:
                     ax.errorbar(
-                        score_position,
-                        target_position,
+                        mean_value,
+                        group_position,
                         xerr=std_value,
                         fmt="none",
                         ecolor="black",
@@ -354,35 +387,10 @@ def plot_hybridization_performance_vs_data_number(
                         capthick=1.1,
                         zorder=4,
                     )
-                # Keep negative-score annotations on the visible side of the
-                # zero (y-axis) line instead of placing them inside the bar or
-                # outside the default R2 axis limits.
-                label_value = (
-                    0.01
-                    if mean_value < 0
-                    else mean_value + max(std_value, 0) + 0.01
-                )
-                max_label_value = (
-                    label_value
-                    if max_label_value is None
-                    else max(max_label_value, label_value)
-                )
-                if show_values:
-                    ax.text(
-                        label_value,
-                        target_position,
-                        f"{mean_value:.2f}",
-                        ha="left",
-                        va="center",
-                        fontsize=max(fontsize - 6, 6),
-                        fontweight="bold",
-                        color="black",
-                    )
             else:
-                data_position = bar.get_x() + bar.get_width() / 2
                 if std_value > 0:
                     ax.errorbar(
-                        data_position,
+                        group_position,
                         mean_value,
                         yerr=std_value,
                         fmt="none",
@@ -392,29 +400,49 @@ def plot_hybridization_performance_vs_data_number(
                         capthick=1.1,
                         zorder=4,
                     )
-                # For vertical bars, show negative scores just above the
-                # zero line for the same reason as in the horizontal layout.
-                label_value = (
-                    0.01
-                    if mean_value < 0
-                    else mean_value + max(std_value, 0) + 0.01
+            upper_extent = mean_value + max(0, std_value)
+            if upper_limit is not None and upper_extent > upper_limit:
+                ax.annotate(
+                    f"{mean_value:.3g} →" if show_all_targets else f"↑ {mean_value:.3g}",
+                    xy=(
+                        (upper_limit, group_position)
+                        if show_all_targets
+                        else (group_position, upper_limit)
+                    ),
+                    xytext=(-3, 0) if show_all_targets else (0, -3),
+                    textcoords="offset points",
+                    ha="right" if show_all_targets else "center",
+                    va="center" if show_all_targets else "top",
+                    fontsize=max(fontsize - 6, 6),
+                    fontweight="bold",
+                    clip_on=True,
                 )
+                continue
+
+            # Keep negative-score labels visible on the positive side of zero.
+            label_value = 0.01 if mean_value < 0 else upper_extent + 0.01
+            if upper_limit is None:
                 max_label_value = (
                     label_value
                     if max_label_value is None
                     else max(max_label_value, label_value)
                 )
-                if show_values:
-                    ax.text(
-                        data_position,
-                        label_value,
-                        f"{mean_value:.2f}",
-                        ha="center",
-                        va="bottom",
-                        fontsize=max(fontsize - 6, 6),
-                        fontweight="bold",
-                        color="black",
-                    )
+            if show_values and (upper_limit is None or label_value <= upper_limit):
+                label_position = (
+                    (label_value, group_position)
+                    if show_all_targets
+                    else (group_position, label_value)
+                )
+                ax.text(
+                    *label_position,
+                    f"{mean_value:.2f}",
+                    ha="left" if show_all_targets else "center",
+                    va="center" if show_all_targets else "bottom",
+                    fontsize=max(fontsize - 6, 6),
+                    fontweight="bold",
+                    color="black",
+                    clip_on=y_lim is not None,
+                )
 
     if show_all_targets:
         ax.set_xlabel(
@@ -590,31 +618,6 @@ def plot_model_performance_by_target_grid(
     ``result_df = load_overall_model_results("GPU")``
     ``plot_model_performance_by_target_grid(result_df, model=models)``
     """
-    if ncols < 1:
-        raise ValueError("ncols must be at least 1.")
-    if y_lim is not None and (
-        len(y_lim) != 2
-        or not np.isfinite(y_lim).all()
-        or not y_lim[0] < y_lim[1]
-    ):
-        raise ValueError(
-            "y_lim must contain two finite values with lower < upper."
-        )
-    if y_max_iqr_factor is not None:
-        y_max_iqr_factor = float(y_max_iqr_factor)
-        if not np.isfinite(y_max_iqr_factor) or y_max_iqr_factor <= 0:
-            raise ValueError(
-                "y_max_iqr_factor must be a positive finite number."
-            )
-        if y_lim is not None:
-            raise ValueError(
-                "Use either y_lim or y_max_iqr_factor, not both."
-            )
-        if log_y:
-            raise ValueError(
-                "y_max_iqr_factor cannot currently be combined with log_y."
-            )
-
     filtered_df = _filter_kernel_triples(
         df,
         kernel_triples,
@@ -755,6 +758,194 @@ def plot_model_performance_by_target_grid(
         kind="stable",
     ).reset_index(drop=True)
 
+    summary_df["_bar color"] = [
+        INDIVIDUAL_MODEL_COLORS.get(
+            configuration,
+            INDIVIDUAL_MODEL_COLORS.get(str(model_name), _model_type_color(model_name)),
+        )
+        for configuration, model_name in zip(
+            summary_df[configuration_col], summary_df["model"]
+        )
+    ]
+    _plot_target_performance_grid(
+        summary_df,
+        configuration_col=configuration_col,
+        metric=metric,
+        figsize=figsize,
+        ncols=ncols,
+        fontsize=fontsize,
+        x_label=x_label,
+        y_label=y_label,
+        x_tick_rotation=x_tick_rotation,
+        y_lim=y_lim,
+        y_max_iqr_factor=y_max_iqr_factor,
+        log_y=log_y,
+        show_values=show_values,
+        highlight_best=highlight_best,
+        show=show,
+        high_quality=high_quality,
+        save_dir=save_dir,
+        file_name=file_name or f"{metric}_model_comparison_by_target.png",
+    )
+
+
+def plot_hybridization_performance_by_target_grid(
+    df: pd.DataFrame,
+    metric: str = "OOF_R2",
+    model: Any = "GPytorchMAP",
+    fp_kernels: Any = None,
+    count_kernels: Any = None,
+    mixing_methods: Any = None,
+    kernel_triples: Any = None,
+    figsize: tuple = (7, 5),
+    ncols: int = 3,
+    fontsize: int = 12,
+    x_label: str = "Hybridization method",
+    y_label: Optional[str] = None,
+    x_tick_rotation: int = 0,
+    y_lim: Optional[tuple] = None,
+    y_max_iqr_factor: Optional[float] = None,
+    log_y: bool = False,
+    show_values: bool = False,
+    highlight_best: bool = True,
+    show: bool = False,
+    high_quality: bool = False,
+    save_dir: Optional[Path] = (
+        HERE / "result_analysis" / "average_performance" / "hybridization_comparison"
+        / "dataset_downbreak"
+    ),
+    file_name: Optional[str] = None,
+) -> pd.DataFrame:
+    """Compare hybridization methods for one model in a grid of dataset-targets.
+
+    Panels are ordered by datapoint count. Each bar summarizes the selected
+    kernel configurations for one hybridization method. Repeat/fold scores
+    are averaged within each configuration before computing the bar mean and
+    sample standard deviation across configurations.
+
+    Pass ``y_lim`` for shared limits or ``y_max_iqr_factor`` for an upper limit
+    based on each panel's error bar extents. Clipped upper extents are marked
+    with the actual mean. Returns the per-target method summary.
+    """
+    selected_models = _selection_values(model)
+    if selected_models is None or len(selected_models) != 1:
+        raise ValueError("Select exactly one model for the hybridization grid.")
+    model_name = selected_models[0]
+    score_df = _hybridization_scores(
+        df, metric, model_name, fp_kernels, count_kernels, mixing_methods, kernel_triples
+    )
+    method_col = "hybridization method"
+    summary_df = _summarize_hybridization_by_target(score_df, metric, method_col)
+
+    methods = (
+        summary_df[["mixing method", method_col]]
+        .drop_duplicates()
+        .set_index("mixing method")[method_col]
+    )
+    # Keep distinct methods identifiable when their compact labels coincide.
+    duplicate_labels = methods.duplicated(keep=False)
+    methods.loc[duplicate_labels] = methods.index[duplicate_labels].map(
+        _mixing_method_label
+    )
+    summary_df[method_col] = summary_df["mixing method"].map(methods)
+
+    selected_mixes = _selection_values(mixing_methods) or DEFAULT_MIXING_METHODS
+    method_rank = {
+        str(method).lower(): rank for rank, method in enumerate(selected_mixes)
+    }
+    summary_df["_method order"] = (
+        summary_df["mixing method"].str.lower().map(method_rank).fillna(len(method_rank))
+    )
+    summary_df = (
+        summary_df.sort_values(
+            ["n datapoints", "dataset", "target", "_method order", "mixing method"],
+            kind="stable",
+        )
+        .drop(columns="_method order")
+        .reset_index(drop=True)
+    )
+    fallback_colors = sns.color_palette("Set2", n_colors=len(methods))
+    palette = {
+        method: HYBRIDIZATION_METHOD_COLORS.get(method, fallback)
+        for method, fallback in zip(methods.index, fallback_colors)
+    }
+    grid_df = summary_df.rename(
+        columns={f"{metric}_mean": "mean", f"{metric}_std": "std"}
+    ).assign(**{"_bar color": summary_df["mixing method"].map(palette)})
+    _plot_target_performance_grid(
+        grid_df,
+        configuration_col=method_col,
+        metric=metric,
+        figsize=figsize,
+        ncols=ncols,
+        fontsize=fontsize,
+        x_label=x_label,
+        y_label=y_label,
+        x_tick_rotation=x_tick_rotation,
+        y_lim=y_lim,
+        y_max_iqr_factor=y_max_iqr_factor,
+        log_y=log_y,
+        show_values=show_values,
+        highlight_best=highlight_best,
+        show=show,
+        high_quality=high_quality,
+        save_dir=save_dir,
+        file_name=file_name or (
+            f"{_safe_filename_component(model_name)}_{_safe_filename_component(metric)}"
+            "_hybridization_performance_by_target.png"
+        ),
+        mark_fixed_limit=True,
+    )
+    return summary_df
+
+
+def _plot_target_performance_grid(
+    summary_df: pd.DataFrame,
+    *,
+    configuration_col: str,
+    metric: str,
+    figsize: tuple,
+    ncols: int,
+    fontsize: int,
+    x_label: str,
+    y_label: Optional[str],
+    x_tick_rotation: int,
+    y_lim: Optional[tuple],
+    y_max_iqr_factor: Optional[float],
+    log_y: bool,
+    show_values: bool,
+    highlight_best: bool,
+    show: bool,
+    high_quality: bool,
+    save_dir: Optional[Path],
+    file_name: str,
+    mark_fixed_limit: bool = False,
+) -> None:
+    if ncols < 1:
+        raise ValueError("ncols must be at least 1.")
+    if y_lim is not None and (
+        len(y_lim) != 2
+        or not np.isfinite(y_lim).all()
+        or not y_lim[0] < y_lim[1]
+    ):
+        raise ValueError(
+            "y_lim must contain two finite values with lower < upper."
+        )
+    if y_max_iqr_factor is not None:
+        y_max_iqr_factor = float(y_max_iqr_factor)
+        if not np.isfinite(y_max_iqr_factor) or y_max_iqr_factor <= 0:
+            raise ValueError(
+                "y_max_iqr_factor must be a positive finite number."
+            )
+        if y_lim is not None:
+            raise ValueError(
+                "Use either y_lim or y_max_iqr_factor, not both."
+            )
+        if log_y:
+            raise ValueError(
+                "y_max_iqr_factor cannot currently be combined with log_y."
+            )
+
     target_groups = list(
         summary_df.groupby(
             ["dataset", "target"],
@@ -777,26 +968,10 @@ def plot_model_performance_by_target_grid(
             axes_flat,
             target_groups,
         ):
-            target_df = target_df.sort_values(
-                "_configuration order",
-                kind="stable",
-            )
             positions = np.arange(len(target_df), dtype=float)
             means = target_df["mean"].to_numpy(dtype=float)
             standard_deviations = target_df["std"].to_numpy(dtype=float)
-            colors = [
-                INDIVIDUAL_MODEL_COLORS.get(
-                    configuration,
-                    INDIVIDUAL_MODEL_COLORS.get(
-                        str(model_name),
-                        _model_type_color(model_name),
-                    ),
-                )
-                for configuration, model_name in zip(
-                    target_df[configuration_col],
-                    target_df["model"],
-                )
-            ]
+            colors = target_df["_bar color"].tolist()
 
             if log_y:
                 if (means <= 0).any():
@@ -867,11 +1042,14 @@ def plot_model_performance_by_target_grid(
                 fontsize=fontsize,
             )
             ax.tick_params(axis="both", labelsize=fontsize - 2)
+            upper_extents = means + standard_deviations
+            displayed_upper = None
             if y_lim is not None:
                 ax.set_ylim(*y_lim)
+                if mark_fixed_limit:
+                    displayed_upper = y_lim[1]
             elif y_max_iqr_factor is not None:
                 lower_extents = means - standard_deviations
-                upper_extents = means + standard_deviations
                 finite_lower = lower_extents[np.isfinite(lower_extents)]
                 finite_upper = upper_extents[np.isfinite(upper_extents)]
                 lower_limit = min(
@@ -905,6 +1083,7 @@ def plot_model_performance_by_target_grid(
                 displayed_upper = robust_upper + padding
                 ax.set_ylim(displayed_lower, displayed_upper)
 
+            if displayed_upper is not None:
                 for position, mean_value, upper_extent in zip(
                     positions,
                     means,
@@ -933,11 +1112,7 @@ def plot_model_performance_by_target_grid(
         if save_dir is not None:
             output_dir = ensure_long_path(Path(save_dir))
             os.makedirs(output_dir, exist_ok=True)
-            output_name = (
-                file_name
-                or f"{metric}_model_comparison_by_target.png"
-            )
-            output_path = ensure_long_path(output_dir / output_name)
+            output_path = ensure_long_path(output_dir / file_name)
             fig.savefig(
                 output_path,
                 bbox_inches="tight",
@@ -985,6 +1160,10 @@ def plot_regular_vs_permuted_fp_performance_by_target(
     show: bool = False,
     high_quality: bool = True,
     save_dir: Optional[Path] = None,
+    *,
+    gradient_bars: bool = False,
+    file_name: Optional[str] = None,
+    highlight_best: bool = False,
 ) -> pd.DataFrame:
     """Compare any available regular and permuted-feature results by target.
 
@@ -1003,6 +1182,14 @@ def plot_regular_vs_permuted_fp_performance_by_target(
     When multiple matching kernel configurations are selected, their values
     are averaged once for each mixing method and training condition. With one
     matching configuration, its value is retained.
+
+    Set ``gradient_bars=True`` to shade each bar using its existing color.
+    Set ``highlight_best=True`` to hatch the best mean in each target, including ties.
+    Pass ``file_name`` to override the generated PNG name in ``save_dir``.
+    NLL panels keep negative values visible and cap the upper axis at a
+    pronounced gap in the bar and error-bar heights. Clipped bars are marked
+    with their actual mean. Use ``y_lim=(None, upper)`` to set an explicit cap
+    while keeping each panel's automatic lower limit.
 
     The returned DataFrame contains the plotted mean, standard deviation,
     value count, and output path for every condition and mixing method.
@@ -1212,8 +1399,39 @@ def plot_regular_vs_permuted_fp_performance_by_target(
         Patch(facecolor=condition_palette[condition], label=condition)
         for condition in condition_order
     ]
+    metric_key = str(metric).strip().lower()
+    is_nll = metric_key in {"nll", "oof_nll"}
+    higher_is_better = _metric_higher_is_better(metric)
+    requested_lower, requested_upper = y_lim if y_lim is not None else (None, None)
 
     for ax, ((dataset, target), target_df) in zip(axes_flat, target_groups):
+        lower_limit = requested_lower
+        upper_limit = requested_upper
+        if is_nll and upper_limit is None and not log_y:
+            upper_extents = (
+                target_df[f"{metric}_mean"] + target_df[f"{metric}_std"]
+            ).to_numpy()
+            upper_extents = np.sort(upper_extents[np.isfinite(upper_extents)])
+            # Use a tenfold jump to separate extreme values even when several
+            # bars are outliers. The floor avoids splits near zero.
+            gaps = np.flatnonzero(
+                upper_extents[1:] >= 10 * np.maximum(upper_extents[:-1], 1)
+            )
+            if gaps.size:
+                last_visible = max(0.0, upper_extents[gaps[0]])
+                cap = last_visible + 0.15 * max(last_visible, 1)
+                if requested_lower is None or requested_lower < cap:
+                    upper_limit = cap
+                    if lower_limit is None:
+                        lowest_extent = (
+                            target_df[f"{metric}_mean"] - target_df[f"{metric}_std"]
+                        ).min()
+                        lower_limit = (
+                            lowest_extent - 0.05 * (cap - lowest_extent)
+                            if lowest_extent < 0
+                            else 0.0
+                        )
+
         target_df = target_df.copy()
         target_df["_method_rank"] = target_df["mixing method"].map(
             lambda method: method_rank.get(
@@ -1247,10 +1465,9 @@ def plot_regular_vs_permuted_fp_performance_by_target(
         summary_lookup = target_df.set_index(
             ["hybridization method", "training condition"]
         )[[f"{metric}_mean", f"{metric}_std"]]
-        max_label_value = None
-        for condition_index, container in enumerate(
-            ax.containers[: len(condition_order)]
-        ):
+        bar_containers = ax.containers[: len(condition_order)]
+        value_labels = []
+        for condition_index, container in enumerate(bar_containers):
             condition = condition_order[condition_index]
             condition_methods = [
                 method
@@ -1274,21 +1491,22 @@ def plot_regular_vs_permuted_fp_performance_by_target(
                         capthick=1.0,
                         zorder=4,
                     )
-                label_value = mean_value + max(std_value, 0) + 0.01
-                max_label_value = (
-                    label_value
-                    if max_label_value is None
-                    else max(max_label_value, label_value)
-                )
-                if show_values:
-                    ax.text(
-                        x_position,
-                        label_value,
-                        f"{mean_value:.2f}",
+                upper_extent = mean_value + max(std_value, 0)
+                if is_nll and upper_limit is not None and upper_extent > upper_limit:
+                    ax.annotate(
+                        f"↑ {mean_value:.3g}",
+                        xy=(x_position, upper_limit),
+                        xytext=(0, -3),
+                        textcoords="offset points",
                         ha="center",
-                        va="bottom",
-                        fontsize=max(fontsize - 3, 7),
+                        va="top",
+                        fontsize=max(fontsize - 4, 7),
+                        fontweight="bold",
+                        clip_on=True,
                     )
+                    continue
+
+                value_labels.append((x_position, upper_extent, mean_value))
 
         target_label = str(target).removeprefix("target_")
         n_datapoints = target_df["n datapoints"].iloc[0]
@@ -1314,15 +1532,43 @@ def plot_regular_vs_permuted_fp_performance_by_target(
                     "log_y=True requires all plotted values to be positive."
                 )
             ax.set_yscale("log")
-        if y_lim is not None:
-            ax.set_ylim(*y_lim)
-        elif str(metric).strip().lower() in {"r2", "oof_r2"}:
+        if y_lim is not None or upper_limit is not None:
+            ax.set_ylim(bottom=lower_limit, top=upper_limit)
+        elif metric_key in {"r2", "oof_r2"}:
             ax.set_ylim(0, 1.05)
-        elif not _metric_higher_is_better(metric):
+        elif not is_nll and not higher_is_better:
             ax.set_ylim(bottom=0)
-        if max_label_value is not None and not log_y:
+        if value_labels and not log_y and upper_limit is None:
             bottom, top = ax.get_ylim()
-            ax.set_ylim(bottom, max(top, max_label_value + 0.04))
+            highest_extent = max(upper_extent for _, upper_extent, _ in value_labels)
+            ax.set_ylim(bottom, max(top, highest_extent + 0.05))
+
+        if show_values:
+            bottom, top = ax.get_ylim()
+            label_floor = max(bottom, 0.0) if top > 0 else bottom
+            for x_position, upper_extent, mean_value in value_labels:
+                ax.annotate(
+                    f"{mean_value:.2f}",
+                    xy=(x_position, max(upper_extent, label_floor)),
+                    xytext=(0, 3),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom",
+                    fontsize=max(fontsize - 3, 7),
+                    clip_on=upper_limit is not None,
+                )
+
+        bars = [bar for container in bar_containers for bar in container.patches]
+        colors = [bar.get_facecolor() for bar in bars]
+        if gradient_bars:
+            apply_vertical_bar_gradients(ax, bars, colors, light_mix=0.25, edge_linewidth=0)
+        if highlight_best:
+            hatch_best_bars(
+                bars,
+                [bar.get_height() for bar in bars],
+                colors,
+                higher_is_better=higher_is_better,
+            )
 
         legend = ax.get_legend()
         if legend is not None:
@@ -1345,20 +1591,21 @@ def plot_regular_vs_permuted_fp_performance_by_target(
 
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     if save_dir is not None:
-        condition_filename = "_vs_".join(
-            _safe_filename_component(condition).lower()
-            for condition in condition_order
-        )
-        filename_parts = [
-            model,
-            "-".join(map(str, selected_fp_kernels)),
-            "-".join(map(str, selected_count_kernels)),
-            metric,
-            f"{condition_filename}_by_target",
-        ]
-        file_name = "_".join(
-            _compact_filename_component(part) for part in filename_parts
-        ) + ".png"
+        if file_name is None:
+            condition_filename = "_vs_".join(
+                _safe_filename_component(condition).lower()
+                for condition in condition_order
+            )
+            filename_parts = [
+                model,
+                "-".join(map(str, selected_fp_kernels)),
+                "-".join(map(str, selected_count_kernels)),
+                metric,
+                f"{condition_filename}_by_target",
+            ]
+            file_name = "_".join(
+                _compact_filename_component(part) for part in filename_parts
+            ) + ".png"
         output_path = ensure_long_path(save_dir / file_name)
         fig.savefig(
             output_path,
@@ -1400,9 +1647,9 @@ if __name__ == "__main__":
     Separate_datasets_save = (
         HERE
         / "result_analysis"
-        / "absolute_metric"
+        / "average_performance"
         / "hybridization_comparison"
-        / "separate_dataset"
+        / "target_grid"
     )
 
     # plot_hybridization_performance_vs_data_number(
@@ -1467,27 +1714,27 @@ if __name__ == "__main__":
         ],
     }
 
-    plot_model_performance_by_target_grid(
-        df=result_df,
-        metric="OOF_nll",
-        model=models,
-        kernel_triples=selected_kernel_triples,
-        y_label="NLL (OOF)",
-        y_lim=None,
-        y_max_iqr_factor=10.0,
-        ncols=3,
-        fontsize=15,
-        figsize=(7, 5),
-        show=True,
-        save_dir=(
-            HERE
-            / "result_analysis"
-            / "average_performance"
-            / "model_comparison"
-            / "all_targets"
-        ),
-        file_name="OOF_NLL.png",
-    )
+    # plot_model_performance_by_target_grid(
+    #     df=result_df,
+    #     metric="OOF_nll",
+    #     model=models,
+    #     kernel_triples=selected_kernel_triples,
+    #     y_label="NLL (OOF)",
+    #     y_lim=None,
+    #     y_max_iqr_factor=10.0,
+    #     ncols=3,
+    #     fontsize=15,
+    #     figsize=(7, 5),
+    #     show=True,
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "average_performance"
+    #         / "model_comparison"
+    #         / "all_targets"
+    #     ),
+    #     file_name="OOF_NLL.png",
+    # )
 
 
     # plot_hybridization_performance_vs_data_number(
@@ -1524,22 +1771,19 @@ if __name__ == "__main__":
 
     # plot_hybridization_performance_vs_data_number(
     #     df=result_df,
-    #     metric="OOF_R2",
+    #     metric="OOF_sharpness",
     #     model="GpytorchMAP",
-    #     fp_kernels=[
-    #         # "RBF",
-    #         "TanimotoMatern32",
-    #         # "Matern52",
-    #     ],
-    #     count_kernels=["Matern32"],
+    #     fp_kernels=["Matern32", "Matern52", "RBF"],
+    #     count_kernels=["Matern32", "Matern52", "RBF"],
     #     show_all_targets=True,
     #     mixing_methods=[
     #         "sum",
     #         "product",
-    #         "(count:+)x(fp:x)", 
+    #         "(count:+)x(fp:+)",
     #         "(count:x)+(fp:x)",
     #     ],
-    #     y_label="R² (OOF)",
+    #     y_label="Sharpness (OOF)",
+    #     y_lim=(0, 20),
     #     fontsize=17,
     #     figsize=(11, 8),
     #     show=True,
@@ -1550,8 +1794,63 @@ if __name__ == "__main__":
     #         / "hybridization_comparison"
     #         / "dataset_downbreak"
     #     ),
-    #     file_name="R2OOF_GPytorchMAP_SK_all_config_vs_data_number_all_targets_unique_permuted_fp.png",
+    #     file_name="SHARPNESSOOF_GPytorchMAP_Bitwise_all_config.png",
     # )
+
+
+    # target_grid_dir = (
+    #     HERE
+    #     / "result_analysis"
+    #     / "average_performance"
+    #     / "hybridization_comparison"
+    #     / "target_grid"
+    # )
+    # model_kernel_groups = [
+    #     (
+    #         "GPytorchMAP",
+    #         ["Matern32", "Matern52", "RBF"],
+    #         {
+    #             "Bitwise": ["Matern32", "Matern52", "RBF"],
+    #             "SK": ["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
+    #         },
+    #     ),
+    #     (
+    #         "GpyroHMC",
+    #         ["Matern32"],
+    #         {
+    #             "Bitwise": ["Matern32"],
+    #             "SK": ["TanimotoMatern32"],
+    #         },
+    #     ),
+    # ]
+    # for model, count_kernels, fp_kernel_groups in model_kernel_groups:
+    #     for representation, fp_kernels in fp_kernel_groups.items():
+    #         config_name = (
+    #             f"{fp_kernels[0]}_{count_kernels[0]}"
+    #             if len(fp_kernels) == len(count_kernels) == 1
+    #             else "all_config"
+    #         )
+    #         plot_hybridization_performance_by_target_grid(
+    #             df=result_df,
+    #             metric="OOF_sharpness",
+    #             model=model,
+    #             fp_kernels=fp_kernels,
+    #             count_kernels=count_kernels,
+    #             mixing_methods=[
+    #                 "sum",
+    #                 "product",
+    #                 "(count:+)x(fp:x)",
+    #                 "(count:x)+(fp:x)",
+    #             ],
+    #             y_label="Sharpness (OOF)",
+    #             # y_lim=(0, 20),
+    #             ncols=3,
+    #             fontsize=14,
+    #             figsize=(5, 3.5),
+    #             show=False,
+    #             save_dir=target_grid_dir,
+    #             file_name=f"SHARPNESSOOF_{model}_{representation}_{config_name}_by_target.png",
+    #         )
 
     # plot_hybridization_performance_vs_data_number(
     #     df=result_df,
@@ -1581,26 +1880,33 @@ if __name__ == "__main__":
     # )
 
 
-    # plot_regular_vs_permuted_fp_performance_by_target(
-    #     regular_df=result_df,
-    #     permuted_df=unique_permuted_fp_result,
-    #     count_only_df=count_results,
-    #     permuted_count_df=permuted_count_result,
-    #     metric="OOF_R2",
-    #     model="GPytorchMAP",
-    #     fp_kernels=[
-    #         "TanimotoMatern32",
-    #     ],
-    #     count_kernels=["Matern32"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:+)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     y_label="R² (OOF)",
-    #     fontsize=15,
-    #     figsize=(6, 5),
-    #     show=False,
-    #     save_dir=Separate_datasets_save,
-    # )
+    plot_regular_vs_permuted_fp_performance_by_target(
+        regular_df=result_df,
+        permuted_df=unique_permuted_fp_result,
+        # count_only_df=count_results,
+        permuted_count_df=permuted_count_result,
+        metric="OOF_cvpp_ama",
+        model="GPytorchMAP",
+        fp_kernels=[
+            "TanimotoMatern32",
+        ],
+        count_kernels=["Matern32"],
+        mixing_methods=[
+            "sum",
+            "product",
+            "(count:+)x(fp:+)",
+            "(count:x)+(fp:x)",
+        ],
+        y_label="AMA (OOF)",
+        fontsize=15,
+        # y_lim=(0, .5),
+        figsize=(6, 5),
+        show=False,
+        save_dir=Separate_datasets_save,
+        gradient_bars=False,
+        highlight_best=False,
+        file_name=(
+            "AMAOOF_GPytorchMAP_TanimotoMatern32_Matern32"
+            "_FP_Only_Conly_vs_CFP_vs_Cpermuted_vs_FPpermuted.png"
+        ),
+    )
