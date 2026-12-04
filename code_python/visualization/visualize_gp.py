@@ -1074,6 +1074,7 @@ def _feature_stability_source_label(column: str) -> str:
         "feature_importance_SHAP_kendalls_w": "SHAP",
         "feature_importance_GP_SHAP_kendalls_w": "GP-SHAP",
         "feature_importance_IG_kendalls_w": "IG",
+        "feature_importance_EG_kendalls_w": "EG",
     }
     return labels.get(column, column)
 
@@ -1094,12 +1095,15 @@ def _feature_importance_stability_metric_column(metric: Any) -> str:
         "ig": "feature_importance_IG_kendalls_w",
         "integratedgradients": "feature_importance_IG_kendalls_w",
         "featureimportanceigkendallsw": "feature_importance_IG_kendalls_w",
+        "eg": "feature_importance_EG_kendalls_w",
+        "expectedgradients": "feature_importance_EG_kendalls_w",
+        "featureimportanceegkendallsw": "feature_importance_EG_kendalls_w",
     }
     key = re.sub(r"[^a-z0-9]+", "", str(metric).strip().lower())
     if key not in aliases:
         raise ValueError(
             "Feature-importance stability metric must be one of: "
-            "lengthscale, MDI, SHAP, GP-SHAP, or IG."
+            "lengthscale, MDI, SHAP, GP-SHAP, IG, or EG."
         )
     return aliases[key]
 
@@ -2737,7 +2741,7 @@ def plot_model_feature_importance_stability_profile_comparison(
     Kendall's W column used for each one. Model keys may use raw names (for
     example, ``GPytorchMAP``) or display names (``GP-MAP``). Metric values may
     be friendly names -- ``lengthscale``, ``MDI``, ``SHAP``, ``GP-SHAP``, or
-    ``IG`` -- or their full master-table column names.
+    ``IG``, ``EG`` -- or their full master-table column names.
 
     The selected scalar for every dataset/target/configuration is passed to
     the same profile-ranking and AUC implementation as
@@ -2885,6 +2889,7 @@ def plot_model_mean_std_comparison(
     x_tick_rotation: int = 35,
     y_lim: Optional[tuple] = None,
     show_values: bool = True,
+    value_fontsize: Optional[float] = None,
     values_inside_bars: bool = False,
     inside_bar_min_height: Optional[float] = None,
     gradient_bars: bool = True,
@@ -2895,6 +2900,8 @@ def plot_model_mean_std_comparison(
     runtime_devices: Any = None,
     log_y: bool = False,
     runtime_folds: int = 1,
+    *,
+    exclude_rf_conversion_outliers: bool = False,
 ) -> pd.DataFrame:
     """Compare model configurations using task-level mean +/- std.
 
@@ -2916,7 +2923,17 @@ def plot_model_mean_std_comparison(
     Set ``values_inside_bars=True`` to place the value annotations inside
     their bars. If ``inside_bar_min_height`` is set, shorter bars retain the
     original annotation position above their error bars.
+    Use ``value_fontsize`` to size the bar annotations independently of the
+    axis labels and tick labels.
+    Set ``exclude_rf_conversion_outliers=True`` with ``metric="OOF_nll"``
+    to omit the two RF conversion predictions from seed 42, fold 3.
+    The saved filename then ends in ``_excluded_highest`` before its extension.
     """
+    if exclude_rf_conversion_outliers:
+        if metric != "OOF_nll":
+            raise ValueError("exclude_rf_conversion_outliers requires metric='OOF_nll'.")
+        df = _exclude_rf_conversion_nll_outliers(df)
+
     df, metric, _ = _select_runtime_metric_by_model(
         df,
         metric,
@@ -3053,6 +3070,8 @@ def plot_model_mean_std_comparison(
         ax.set_yscale("log")
 
     if show_values:
+        if value_fontsize is not None and value_fontsize <= 0:
+            raise ValueError("value_fontsize must be positive.")
         if inside_bar_min_height is not None:
             inside_bar_min_height = float(inside_bar_min_height)
             if inside_bar_min_height < 0:
@@ -3078,7 +3097,11 @@ def plot_model_mean_std_comparison(
                 horizontal_alignment = "left" if annotate_std else "center"
                 vertical_alignment = "center" if annotate_std else "bottom"
                 text_rotation = 90 if annotate_std else 0
-                annotation_fontsize = max(fontsize - 4, 7)
+                annotation_fontsize = (
+                    value_fontsize
+                    if value_fontsize is not None
+                    else max(fontsize - 4, 7)
+                )
             else:
                 label_start = (
                     bar.get_y() + label_start_offset
@@ -3088,7 +3111,11 @@ def plot_model_mean_std_comparison(
                 horizontal_alignment = "left" if annotate_std else "center"
                 vertical_alignment = "center" if annotate_std else "bottom"
                 text_rotation = 90 if annotate_std else 0
-                annotation_fontsize = max(fontsize - 3, 7)
+                annotation_fontsize = (
+                    value_fontsize
+                    if value_fontsize is not None
+                    else max(fontsize - 3, 7)
+                )
             ax.text(
                 bar.get_x() + bar.get_width() / 2,
                 label_start,
@@ -3112,6 +3139,9 @@ def plot_model_mean_std_comparison(
                 for value in (_selection_values(model) or ["all"])
             )
             file_name = f"{model_name}_{metric}_mean_std_comparison.png"
+        if exclude_rf_conversion_outliers:
+            file_path = Path(file_name)
+            file_name = file_path.with_stem(f"{file_path.stem}_excluded_highest")
         fig.savefig(
             ensure_long_path(save_dir / file_name),
             bbox_inches="tight",
@@ -6184,6 +6214,40 @@ def load_overall_model_results(master_device: str = "GPU") -> pd.DataFrame:
     )
 
 
+def _exclude_rf_conversion_nll_outliers(result_df: pd.DataFrame) -> pd.DataFrame:
+    """Recompute the RF conversion task's pooled OOF NLL for the adjusted plot."""
+    from utils_uncertainty_calibration import gaussian_nll
+
+    paper = (
+        "Miniaturization of Popular Reactions from the Medicinal Chemists Toolbox "
+        "for Ultrahigh_Throughput Experimentation"
+    )
+    target = "Approx Conv (%)"
+    target_dir = f"target_{target}"
+    prediction_path = (
+        RESULTS / paper / target_dir
+        / "(ECFP3_count_512-COUNT)_RF_hypOFF_Standard_Standard_predictions.csv"
+    )
+    predictions = pd.read_csv(ensure_long_path(prediction_path))
+    prediction_columns = predictions.filter(regex=r"^seed_.+_y_pred$").columns
+    std_columns = prediction_columns.str.replace(r"_y_pred$", "_y_std", regex=True)
+    y_pred = predictions[prediction_columns].to_numpy(dtype=float)
+    y_std = predictions[std_columns].to_numpy(dtype=float)
+    y_true = np.broadcast_to(predictions[target].to_numpy(dtype=float)[:, None], y_pred.shape)
+    valid = np.isfinite(y_true) & np.isfinite(y_pred) & np.isfinite(y_std) & (y_std > 0)
+
+    # These two zero-based CSV rows produced the extreme NLL in seed 42, fold 3.
+    valid[[249, 633], prediction_columns.get_loc("seed_42_y_pred")] = False
+    task = (
+        result_df["paper"].eq(paper)
+        & result_df["target"].eq(target_dir)
+        & result_df["model"].eq("RF")
+    )
+    plot_df = result_df.copy()
+    plot_df.loc[task, "OOF_nll"] = gaussian_nll(y_true[valid], y_pred[valid], y_std[valid])
+    return plot_df
+
+
 if __name__ == "__main__":
     master_device = "GPU"
     result_df = load_overall_model_results(master_device)
@@ -6243,11 +6307,11 @@ if __name__ == "__main__":
         "NGB",
         "GPytorchMAP",
         "GpyroHMC",
-        "MGK",
-        "GNN-GP",
-        "GNN-GP-SN",
-        "GNN-MLP",
-        "GNN-MLP-Ens",
+        # "MGK",
+        # "GNN-GP",
+        # "GNN-GP-SN",
+        # "GNN-MLP",
+        # "GNN-MLP-Ens",
         "MLP-GP",
         "MLP-GP-SN",
     ]
@@ -6257,22 +6321,23 @@ if __name__ == "__main__":
         "CPU",
         "GPU",
         "GPU",
-        "GPU",
-        "GPU",
-        "GPU",
-        "GPU",
+        # "GPU",
+        # "GPU",
+        # "GPU",
+        # "GPU",
+        # "GPU",
         "GPU",
         "GPU",
     ]
     selected_kernel_triples = {
-        "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+        # "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
         "GP-MAP": [
             ("Matern32", "Matern32", "(count:x)+(fp:x)"),
             ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
         "GP-HMC": [
-            ("Matern32", "Matern32", "(count:+)x(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
+            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
     }
     # plot_model_comparison(
@@ -6319,34 +6384,38 @@ if __name__ == "__main__":
 
     # plot_model_profile_comparison(
     #     df=result_df,
-    #     metric="Running time",
+    #     metric="OOF_nll",
     #     model=models,
-    #     runtime_devices=runtime_devices,
+    #     # runtime_devices=runtime_devices,
     #     kernel_triples=selected_kernel_triples,
-    #     y_label="Profile AUC: Running Time",
+    #     y_label="Profile AUC: NLL (OOF)",
     #     fontsize=17,
-    #     figsize=(10, 5),
+    #     figsize=(6.5, 5),
     #     show=True,
     #     save_dir=(
     #         HERE
     #         / "result_analysis"
     #         / "performance_profile"
     #         / "model_comparison"
+    #         / "P1"
     #     ),
-    #     file_name="running_time_cpu_gpu.png",
+    #     file_name="NLLOOF.png",
     # )
 
     # plot_model_mean_std_comparison(
     #     df=result_df,
-    #     metric="Running time",
+    #     metric="OOF_nll",
+    #     # exclude_rf_conversion_outliers=True,
     #     model=models,
-    #     runtime_devices=runtime_devices,
-    #     runtime_folds=5,
+    #     # runtime_devices=runtime_devices,
+    #     # runtime_folds=5,
     #     kernel_triples=selected_kernel_triples,
-    #     y_label="Running Time (s)",
+    #     y_label="NLL (OOF)",
     #     fontsize=17,
-    #     figsize=(10, 5),
-    #     log_y=True,
+    #     value_fontsize=10,
+    #     figsize=(6.5, 5),
+    #     y_lim=(0, 12),
+    #     # log_y=True,
     #     show_values=False,
     #     gradient_bars=False,
     #     show=True,
@@ -6355,8 +6424,9 @@ if __name__ == "__main__":
     #         / "result_analysis"
     #         / "average_performance"
     #         / "model_comparison"
+    #         / "P1"
     #     ),
-    #     file_name="running_time_cpu_gpu.png",
+    #     file_name="NLLOOF.png",
     # )
 
     # plot_hybridization_method_comparison(
@@ -6398,51 +6468,51 @@ if __name__ == "__main__":
     #     file_name="R2OOF_GpyroHMC_SK_avg_over_config.png",
     # )
 
-    permutation_mixing_methods = [
-        "sum",
-        "product",
-        "(count:+)x(fp:+)",
-        "(count:x)+(fp:x)",
-    ]
-    for permutation, data in [
-        ("permuted_fp", permuted_fp_result),
-        ("permuted_count", permuted_count_result),
-    ]:
-        plot_hybridization_profile_comparison(
-            df=data,
-            model="GpytorchMAP",
-            metric="OOF_nll",
-            fp_kernels=["TanimotoMatern32"],
-            count_kernels=["Matern32"],
-            mixing_methods=permutation_mixing_methods,
-            y_label="Profile AUC of NLL (OOF)",
-            fontsize=16,
-            figsize=(6, 5),
-            y_lim=(0, 1),
-            save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-            file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization_profile.png",
-        )
+    # permutation_mixing_methods = [
+    #     "sum",
+    #     "product",
+    #     "(count:+)x(fp:+)",
+    #     "(count:x)+(fp:x)",
+    # ]
+    # for permutation, data in [
+    #     ("permuted_fp", permuted_fp_result),
+    #     ("permuted_count", permuted_count_result),
+    # ]:
+    #     plot_hybridization_profile_comparison(
+    #         df=data,
+    #         model="GpytorchMAP",
+    #         metric="OOF_nll",
+    #         fp_kernels=["TanimotoMatern32"],
+    #         count_kernels=["Matern32"],
+    #         mixing_methods=permutation_mixing_methods,
+    #         y_label="Profile AUC of NLL (OOF)",
+    #         fontsize=16,
+    #         figsize=(6, 5),
+    #         y_lim=(0, 1),
+    #         save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
+    #         file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization_profile.png",
+    #     )
 
-        plot_hybridization_mean_std_comparison(
-            df=data,
-            model="GpytorchMAP",
-            metric="OOF_nll",
-            fp_kernels=["TanimotoMatern32"],
-            count_kernels=["Matern32"],
-            mixing_methods=permutation_mixing_methods,
-            fontsize=16,
-            figsize=(6, 5),
-            # y_lim=(0, .5),
-            y_label="NLL (OOF)",
-            save_dir=(
-                HERE
-                / "result_analysis"
-                / "average_performance"
-                / "hybridization_comparison"
-                / "overall"
-            ),
-            file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
-        )
+    #     plot_hybridization_mean_std_comparison(
+    #         df=data,
+    #         model="GpytorchMAP",
+    #         metric="OOF_nll",
+    #         fp_kernels=["TanimotoMatern32"],
+    #         count_kernels=["Matern32"],
+    #         mixing_methods=permutation_mixing_methods,
+    #         fontsize=16,
+    #         figsize=(6, 5),
+    #         # y_lim=(0, .5),
+    #         y_label="NLL (OOF)",
+    #         save_dir=(
+    #             HERE
+    #             / "result_analysis"
+    #             / "average_performance"
+    #             / "hybridization_comparison"
+    #             / "overall"
+    #         ),
+    #         file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
+    #     )
 
 
 
@@ -6717,17 +6787,17 @@ if __name__ == "__main__":
         MASTER_DATA / "feature_importance_stability.pkl"
     )
 
-    selected_kernel_triples = {
-        "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
-        "GP-MAP": [
-            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
-        ],
-        "GP-HMC": [
-            ("Matern32", "Matern32", "(count:+)x(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
-        ],
-    }
+    # selected_kernel_triples = {
+    #     "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+    #     "GP-MAP": [
+    #         ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+    #         ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
+    #     ],
+    #     "GP-HMC": [
+    #         ("Matern32", "Matern32", "(count:+)x(fp:x)"),
+    #         ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
+    #     ],
+    # }
 
     model_importance_metrics = {
         "RF": "SHAP",
@@ -6735,44 +6805,46 @@ if __name__ == "__main__":
         "NGB": "SHAP",
         "GPytorchMAP": "lengthscale",
         "GpyroHMC": "lengthscale",
-        "GNN-GP": "GP-SHAP",
-        "GNN-GP-SN": "GP-SHAP",
-        "GNN-MLP": "IG",
+        # "GNN-GP": "GP-SHAP",
+        # "GNN-GP-SN": "GP-SHAP",
+        # "GNN-MLP": "IG",
         "MLP-GP": "GP-SHAP",
-        "MLP-GP-SN": "GP-SHAP",
+        "MLP-SNGP": "GP-SHAP",
     }
 
-    # plot_model_feature_importance_stability_profile_comparison(
-    #     df=feature_importance_df,
-    #     model_importance_metrics=model_importance_metrics,
-    #     kernel_triples=selected_kernel_triples,
-    #     y_label="Profile AUC: Kendall's W",
-    #     fontsize=17,
-    #     figsize=(8, 5),
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "performance_profile"
-    #         / "model_comparison"
-    #     ),
-    #     file_name="feature_importance_stability.png",
-    # )
+    plot_model_feature_importance_stability_profile_comparison(
+        df=feature_importance_df,
+        model_importance_metrics=model_importance_metrics,
+        kernel_triples=selected_kernel_triples,
+        y_label="Profile AUC: Kendall's W",
+        fontsize=17,
+        figsize=(6.5, 5),
+        save_dir=(
+            HERE
+            / "result_analysis"
+            / "performance_profile"
+            / "model_comparison"
+            /"P1"
+        ),
+        file_name="feature_importance_stability.png",
+    )
 
-    # plot_model_feature_importance_stability_mean_std_comparison(
-    #     df=feature_importance_df,
-    #     model_importance_metrics=model_importance_metrics,
-    #     kernel_triples=selected_kernel_triples,
-    #     y_label="Kendall's W",
-    #     fontsize=17,
-    #     figsize=(8, 5),
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "average_performance"
-    #         / "model_comparison"
-    #     ),
-    #     file_name="feature_importance_stability_mean_std.png",
-    # )
+    plot_model_feature_importance_stability_mean_std_comparison(
+        df=feature_importance_df,
+        model_importance_metrics=model_importance_metrics,
+        kernel_triples=selected_kernel_triples,
+        y_label="Kendall's W",
+        fontsize=17,
+        figsize=(6.5, 5),
+        save_dir=(
+            HERE
+            / "result_analysis"
+            / "average_performance"
+            / "model_comparison"
+            /"P1"
+        ),
+        file_name="feature_importance_stability_mean_std.png",
+    )
 
 
     ##############TOPSIS #################

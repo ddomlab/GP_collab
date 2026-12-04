@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 0.0001596289455845,
+    "abs_error_max": 0.0010159904074336,
+    "top3_x_cols": [
+      "Acceptor fingerprint",
+      "Donor fingerprint",
+      "temperature of thermal annealing"
+    ]
+  },
+  "13": {
+    "abs_error_median": 0.00016435124443,
+    "abs_error_max": 0.000967629658187,
+    "top3_x_cols": [
+      "Acceptor fingerprint",
+      "Donor fingerprint",
+      "temperature of thermal annealing"
+    ]
+  },
+  "42": {
+    "abs_error_median": 0.0001435240620033,
+    "abs_error_max": 0.0013780034530698,
+    "top3_x_cols": [
+      "Acceptor fingerprint",
+      "Donor fingerprint",
+      "temperature of thermal annealing"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 0.00016541085827665,
+      "abs_error_max": 0.0006251902497433,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 0.0001543067159284,
+      "abs_error_max": 0.0010159904074336,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 0.00015422398961055,
+      "abs_error_max": 0.0006835699435175,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 0.0001717093964046,
+      "abs_error_max": 0.0005895896163701,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "LUMO_A (eV)"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 0.0001547998486843,
+      "abs_error_max": 0.0006219504403097,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 0.00016204193505815,
+      "abs_error_max": 0.0006361357302762,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 0.00019869410459549998,
+      "abs_error_max": 0.0007078594144327,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "Ehl_A (eV)"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 0.00014658118821965,
+      "abs_error_max": 0.0006350049370986,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 0.0001607904904812,
+      "abs_error_max": 0.0007435959440846,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "ETL energy level (eV)"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 0.0001536675515487,
+      "abs_error_max": 0.000967629658187,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 0.00014047806748965,
+      "abs_error_max": 0.0006194859035275,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 0.00015732851089245002,
+      "abs_error_max": 0.0007970915562367,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "temperature of thermal annealing"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 0.0001572437720511,
+      "abs_error_max": 0.0013780034530698,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "LUMO_A (eV)"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 0.0001298819923176,
+      "abs_error_max": 0.0007660512111513,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "solvent additive conc. (% v/v)"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 0.0001108105353084,
+      "abs_error_max": 0.0006911905204924,
+      "top3_x_cols": [
+        "Acceptor fingerprint",
+        "Donor fingerprint",
+        "solvent additive conc. (% v/v)"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.5022857142857143,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.4667346938775509,
+    "top3_overlap": 0.7873015873015872,
+    "same_top1": true,
+    "n_x_cols": 15,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.667063492063492,
+    "n_rows": 558
+  }
+}

@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 8.561470445318797e-06,
+    "abs_error_max": 0.0004456971694444,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dH"
+    ]
+  },
+  "13": {
+    "abs_error_median": 1.0227957015829237e-05,
+    "abs_error_max": 0.000608247494321,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dH"
+    ]
+  },
+  "42": {
+    "abs_error_median": 1.0570360117201362e-05,
+    "abs_error_max": 0.0003264256709702,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dH"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 7.07033516494926e-06,
+      "abs_error_max": 0.0001422570446152,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 1.985273982635372e-05,
+      "abs_error_max": 0.0002083795873319,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 8.496839113747434e-06,
+      "abs_error_max": 8.734400351606553e-05,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dH"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 7.3129103781224836e-06,
+      "abs_error_max": 0.0004456971694444,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 1.0613052551011748e-05,
+      "abs_error_max": 0.0001850067264865,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dH",
+        "solvent dP"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 1.210453122268973e-05,
+      "abs_error_max": 0.0001386145217087,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 7.3163771384665566e-06,
+      "abs_error_max": 0.0001741390740943,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dH",
+        "PDI"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 1.2368045485211532e-05,
+      "abs_error_max": 0.0001954551606073,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dH"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 8.113882115967641e-06,
+      "abs_error_max": 9.006523131260824e-05,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dH",
+        "PDI"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 1.042692403119272e-05,
+      "abs_error_max": 0.000608247494321,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 1.5074257267528798e-05,
+      "abs_error_max": 0.0002367240220697,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 4.684337654450865e-06,
+      "abs_error_max": 0.0003264256709702,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 1.2518938594552331e-05,
+      "abs_error_max": 0.0001992671031036,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dH"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 9.4831317608568e-06,
+      "abs_error_max": 0.0001050107584219,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dH"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 1.304357422204916e-05,
+      "abs_error_max": 0.0001662950649343,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.9364724164724164,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.931934731934732,
+    "top3_overlap": 0.7555555555555555,
+    "same_top1": true,
+    "n_x_cols": 12,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.8515928515928516,
+    "n_rows": 256
+  }
+}

@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 0.0017093515649122,
+    "abs_error_max": 0.072311307471196,
+    "top3_x_cols": [
+      "TMP (bar)",
+      "polymer fingerprint",
+      "additive wt% (additive to polymer)"
+    ]
+  },
+  "13": {
+    "abs_error_median": 0.00194033908029205,
+    "abs_error_max": 0.1093524910591554,
+    "top3_x_cols": [
+      "TMP (bar)",
+      "polymer fingerprint",
+      "oraganic compound concentration (mg/L)"
+    ]
+  },
+  "42": {
+    "abs_error_median": 0.0016832302965922499,
+    "abs_error_max": 0.1398047623443403,
+    "top3_x_cols": [
+      "TMP (bar)",
+      "polymer fingerprint",
+      "oraganic compound concentration (mg/L)"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 0.0017799635495804999,
+      "abs_error_max": 0.0115428511142283,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 0.00174647353602345,
+      "abs_error_max": 0.021156474423094,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 0.00182904384870315,
+      "abs_error_max": 0.072311307471196,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 0.0014701257679519,
+      "abs_error_max": 0.0132139409295746,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 0.0018578023703241,
+      "abs_error_max": 0.0209564501909085,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 0.00194033908029205,
+      "abs_error_max": 0.0388891233253616,
+      "top3_x_cols": [
+        "polymer fingerprint",
+        "TMP (bar)",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 0.0023391288636957497,
+      "abs_error_max": 0.0151359007952294,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 0.001666639566892,
+      "abs_error_max": 0.1093524910591554,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 0.0024741571864979,
+      "abs_error_max": 0.0148107484059778,
+      "top3_x_cols": [
+        "polymer fingerprint",
+        "TMP (bar)",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 0.0018372815843292,
+      "abs_error_max": 0.0314783496018549,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 0.00167189465996025,
+      "abs_error_max": 0.0123873654100066,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 0.0016589276879627498,
+      "abs_error_max": 0.031878314640636,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 0.00154127281992795,
+      "abs_error_max": 0.025485352891394,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 0.0017886881296789,
+      "abs_error_max": 0.0217690858341086,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 0.0019843606657872,
+      "abs_error_max": 0.1398047623443403,
+      "top3_x_cols": [
+        "TMP (bar)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.9496503496503496,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.9460539460539462,
+    "top3_overlap": 0.8285714285714286,
+    "same_top1": false,
+    "n_x_cols": 12,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.9331779331779332,
+    "n_rows": 318
+  }
+}

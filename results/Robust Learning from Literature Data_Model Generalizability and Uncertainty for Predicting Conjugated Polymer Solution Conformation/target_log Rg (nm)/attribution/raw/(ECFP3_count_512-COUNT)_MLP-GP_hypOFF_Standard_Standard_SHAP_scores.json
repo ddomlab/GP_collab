@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 5.960464477539065e-08,
+    "abs_error_max": 4.76837158203125e-07,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dD"
+    ]
+  },
+  "13": {
+    "abs_error_median": 5.960464477539065e-08,
+    "abs_error_max": 7.152557373046875e-07,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dP"
+    ]
+  },
+  "42": {
+    "abs_error_median": 1.1920928955078125e-07,
+    "abs_error_max": 7.152557373046875e-07,
+    "top3_x_cols": [
+      "Monomer fingerprint",
+      "PDI",
+      "solvent dD"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 1.1920928932873665e-07,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 2.220446049250313e-16,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dP",
+        "PDI"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 5.960464488641294e-08,
+      "abs_error_max": 4.172325134277344e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 5.960464466436832e-08,
+      "abs_error_max": 2.384185792125848e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "Temperature SANS/SLS/DLS/SEC (K)",
+        "PDI"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 1.1920928955078125e-07,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dH",
+        "solvent dD"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 8.940696716308596e-08,
+      "abs_error_max": 3.5762786876336605e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dP",
+        "solvent dD"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 5.960464477539065e-08,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dP",
+        "solvent dH"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 5.960464477539065e-08,
+      "abs_error_max": 2.980232239879755e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 5.960464477539065e-08,
+      "abs_error_max": 7.152557373046875e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dH"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 5.960464466436832e-08,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "Temperature SANS/SLS/DLS/SEC (K)",
+        "solvent dP"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 8.940696710757479e-08,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "solvent dD",
+        "PDI"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 5.960464477539065e-08,
+      "abs_error_max": 7.152557373046875e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 5.960464488641294e-08,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 1.1920928955078125e-07,
+      "abs_error_max": 3.5762786876336605e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 1.1920928955078125e-07,
+      "abs_error_max": 4.76837158203125e-07,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.9094949494949496,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.9030303030303032,
+    "top3_overlap": 0.634920634920635,
+    "same_top1": true,
+    "n_x_cols": 12,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.8344988344988344,
+    "n_rows": 256
+  }
+}

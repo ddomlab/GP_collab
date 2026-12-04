@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 0.0001132748364094,
+    "abs_error_max": 0.0036005535151364,
+    "top3_x_cols": [
+      "organic compound size (Da)",
+      "polymer fingerprint",
+      "pore maker molecular weight (Da)"
+    ]
+  },
+  "13": {
+    "abs_error_median": 0.00011086869124405,
+    "abs_error_max": 0.0024698274779062,
+    "top3_x_cols": [
+      "organic compound size (Da)",
+      "polymer fingerprint",
+      "oraganic compound concentration (mg/L)"
+    ]
+  },
+  "42": {
+    "abs_error_median": 0.000126536826257,
+    "abs_error_max": 0.002686047060493,
+    "top3_x_cols": [
+      "organic compound size (Da)",
+      "polymer fingerprint",
+      "pore maker molecular weight (Da)"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 8.758233354644318e-05,
+      "abs_error_max": 0.0036005535151364,
+      "top3_x_cols": [
+        "polymer fingerprint",
+        "organic compound size (Da)",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 0.0001092082434235,
+      "abs_error_max": 0.001540772044251,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 0.0001709174998225,
+      "abs_error_max": 0.0020825402744364,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 0.0001014835038315,
+      "abs_error_max": 0.0027844972289372,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "pore maker molecular weight (Da)"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 0.0001149206999624,
+      "abs_error_max": 0.001778810858724,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 0.0001081174294199,
+      "abs_error_max": 0.0005844903786496,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "pore maker molecular weight (Da)"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 8.81914697998809e-05,
+      "abs_error_max": 0.0024267431089768,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 0.00012044859369135,
+      "abs_error_max": 0.0015686927139597,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 0.000114698964936,
+      "abs_error_max": 0.0024698274779062,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 0.0001110259789722,
+      "abs_error_max": 0.0020739631366168,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "pore maker molecular weight (Da)"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 9.687401172620014e-05,
+      "abs_error_max": 0.0012976298113613,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "pore maker molecular weight (Da)"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 0.000112686726132,
+      "abs_error_max": 0.002686047060493,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 0.00014086504503869998,
+      "abs_error_max": 0.0023745316454899,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "additive wt% (additive to polymer)"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 0.0001661756815671,
+      "abs_error_max": 0.0018027181619473,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "oraganic compound concentration (mg/L)"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 0.0001261115231567,
+      "abs_error_max": 0.0017793348803252,
+      "top3_x_cols": [
+        "organic compound size (Da)",
+        "polymer fingerprint",
+        "pore maker molecular weight (Da)"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.9303807303807304,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.9254079254079256,
+    "top3_overlap": 0.7746031746031745,
+    "same_top1": false,
+    "n_x_cols": 12,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.916083916083916,
+    "n_rows": 318
+  }
+}

@@ -14,21 +14,22 @@ import seaborn as sns
 TREE_MODELS = {"RF", "XGBR", "NGB"}
 GNN_MODELS = {"GNN", "GCN", "GAT", "GIN", "MPNN", "DMPNN"}
 MODEL_TYPE_COLORS = {
-    "tree": "#40838B",
-    "gp": "#942727",
+    "tree": "#5482B3",
+    "gp": "#E03B3B",
     "gnn": "#4D4E4E",
 }
 MODEL_COLORS = {
     "GNN-GP": "#5e4c5f",
     "GNN-GP-SN": "#5e4c5f",
     "GNN-MLP-Ens": "#999999",
-    "MLP-GP": "#ffbb6f",
-    "MLP-GP-SN": "#ffbb6f",
+    "MLP-GP": "#e69538",
+    "MLP-GP-SN": "#e69538",
 }
 MODEL_DISPLAY_NAMES = {
     "XGBR": "XGB",
     "GPytorchMAP": "GP-MAP",
     "GpyroHMC": "GP-HMC",
+    "MLP-GP-SN": "MLP-SNGP",
 }
 FEATURE_STABILITY_COLUMNS = [
     "lengthscale_kendalls_w",

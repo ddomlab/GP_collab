@@ -133,8 +133,8 @@ COUNT_AND_GRAPH_MODELS = {
     "GNN-GP-SN": "(GRAPH)_GNN-GP-SN",
     "GNN-MLP": "(GRAPH)_GNN-MLP",
     "GNN-MLP-Ens": "(GRAPH)_GNN-MLP-Ens",
-    "MLP-GP": "(TABULAR)_MLP-GP",
-    "MLP-GP-SN": "(TABULAR)_MLP-GP-SN",
+    "MLP-GP": "(ECFP3_count_512-COUNT)_MLP-GP",
+    "MLP-GP-SN": "(ECFP3_count_512-COUNT)_MLP-GP-SN",
 }
 ATTRIBUTION_MODEL_NAMES = {
     "gnn_gp": "GNN-GP",
@@ -147,11 +147,13 @@ ATTRIBUTION_METHOD_COLUMNS = {
     "SHAP": "feature_importance_SHAP_kendalls_w",
     "GP-SHAP": "feature_importance_GP_SHAP_kendalls_w",
     "IG": "feature_importance_IG_kendalls_w",
+    "EG": "feature_importance_EG_kendalls_w",
 }
 FEATURE_IMPORTANCE_STABILITY_COLUMNS = [
     *FEATURE_STABILITY_COLUMNS,
     "feature_importance_GP_SHAP_kendalls_w",
     "feature_importance_IG_kendalls_w",
+    "feature_importance_EG_kendalls_w",
 ]
 FEATURE_IMPORTANCE_STABILITY_RESULT_COLUMNS = [
     "paper",
@@ -837,8 +839,8 @@ def extract_feature_importance_stability(
     Tree-model MDI and SHAP stability is calculated from CPU score files.
     GpyroHMC and GPytorchMAP lengthscale stability is calculated only from GPU
     COUNT-plus-fingerprint score files. Neural and deep-kernel model SHAP,
-    GP-SHAP, and integrated-gradients stability is read directly from each
-    task's ``attribution/summary/fold_consistency.csv`` file. These are
+    GP-SHAP, integrated gradients, and expected gradients stability is read
+    from each task's ``attribution/summary/fold_consistency.csv`` file. These are
     Kendall's W values across all CV fold models, not means of per-fold
     agreement statistics. Attribution-derived models are recorded as GPU;
     only tree models are recorded as CPU. The attribution model aliases are
@@ -1112,8 +1114,8 @@ def build_master_ood_performance_data(
     Each metric cell retains the JSON representation for that validation
     split: OOD cells map cluster IDs to scalar scores, while IID cells map
     cluster IDs to lists of scores. In addition to the tree, GP, and MGK
-    configurations, the count-and-graph GNN/MLP models contribute one row per
-    task with empty kernel metadata. Tree-model results are included in both
+    configurations, the GNN and ECFP-plus-COUNT MLP models contribute one row
+    per task with empty kernel metadata. Tree-model results are included in both
     device datasets from their CPU files. Every non-tree row uses only the
     requested device, with no cross-device fallback. Point-prediction GNN-MLP
     rows retain their available prediction metrics while uncertainty and
@@ -1231,8 +1233,9 @@ def build_master_performance_data(
     ``feature_set="count_only"`` includes COUNT-only tree results and
     GPytorchMAP results for the Matern32, Matern52, and RBF count kernels with
     the ``sum`` and ``product`` mixing methods.
-    ``feature_set="count_and_graph"`` includes the CPU and GPU GNN-GP,
-    GNN-GP-SN, GNN-MLP, GNN-MLP-Ens, MLP-GP, and MLP-GP-SN results. The
+    ``feature_set="count_and_graph"`` includes GNN-GP, GNN-GP-SN, GNN-MLP,
+    GNN-MLP-Ens, and the ECFP-plus-COUNT MLP-GP and MLP-GP-SN results. The
+    current MLP export contains GPU results, so their CPU metrics are empty. The
     ``*-GP-SN`` models are the spectrally normalized SNGP variants, and
     GNN-MLP-Ens is the uncertainty-aware GNN-MLP ensemble. The point-prediction
     GNN-MLP is also retained; its uncertainty and calibration fields are left

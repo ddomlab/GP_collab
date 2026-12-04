@@ -1,0 +1,181 @@
+{
+  "6": {
+    "abs_error_median": 1.1102230246251563e-16,
+    "abs_error_max": 6.661338147750939e-16,
+    "top3_x_cols": [
+      "Concentration (mg/ml)",
+      "PDI",
+      "solvent dD"
+    ]
+  },
+  "13": {
+    "abs_error_median": 1.1102230246251563e-16,
+    "abs_error_max": 8.881784197001252e-16,
+    "top3_x_cols": [
+      "Concentration (mg/ml)",
+      "PDI",
+      "Monomer fingerprint"
+    ]
+  },
+  "42": {
+    "abs_error_median": 1.1102230246251563e-16,
+    "abs_error_max": 4.440892098500626e-16,
+    "top3_x_cols": [
+      "Concentration (mg/ml)",
+      "PDI",
+      "solvent dD"
+    ]
+  },
+  "folds": {
+    "seed_6_fold_0": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 2.7755575615628914e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "Monomer fingerprint",
+        "PDI"
+      ]
+    },
+    "seed_6_fold_1": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 3.3306690738754696e-16,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "PDI",
+        "Concentration (mg/ml)"
+      ]
+    },
+    "seed_6_fold_2": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 6.661338147750939e-16,
+      "top3_x_cols": [
+        "PDI",
+        "Concentration (mg/ml)",
+        "solvent dD"
+      ]
+    },
+    "seed_6_fold_3": {
+      "abs_error_median": 6.245004513516506e-17,
+      "abs_error_max": 4.440892098500626e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "solvent dD",
+        "PDI"
+      ]
+    },
+    "seed_6_fold_4": {
+      "abs_error_median": 7.63278329429795e-17,
+      "abs_error_max": 3.3306690738754696e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "solvent dH",
+        "solvent dD"
+      ]
+    },
+    "seed_13_fold_0": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 2.7755575615628914e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "Monomer fingerprint",
+        "PDI"
+      ]
+    },
+    "seed_13_fold_1": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 8.881784197001252e-16,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "Concentration (mg/ml)",
+        "solvent dP"
+      ]
+    },
+    "seed_13_fold_2": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 4.440892098500626e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_13_fold_3": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 6.522560269672797e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "Temperature SANS/SLS/DLS/SEC (K)",
+        "PDI"
+      ]
+    },
+    "seed_13_fold_4": {
+      "abs_error_median": 9.887923813067799e-17,
+      "abs_error_max": 2.220446049250313e-16,
+      "top3_x_cols": [
+        "PDI",
+        "Temperature SANS/SLS/DLS/SEC (K)",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_0": {
+      "abs_error_median": 5.551115123125783e-17,
+      "abs_error_max": 3.3306690738754696e-16,
+      "top3_x_cols": [
+        "solvent dD",
+        "Concentration (mg/ml)",
+        "solvent dH"
+      ]
+    },
+    "seed_42_fold_1": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 3.3306690738754696e-16,
+      "top3_x_cols": [
+        "Concentration (mg/ml)",
+        "PDI",
+        "solvent dD"
+      ]
+    },
+    "seed_42_fold_2": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 3.885780586188048e-16,
+      "top3_x_cols": [
+        "PDI",
+        "Concentration (mg/ml)",
+        "Monomer fingerprint"
+      ]
+    },
+    "seed_42_fold_3": {
+      "abs_error_median": 9.71445146547012e-17,
+      "abs_error_max": 4.440892098500626e-16,
+      "top3_x_cols": [
+        "Monomer fingerprint",
+        "Concentration (mg/ml)",
+        "solvent dP"
+      ]
+    },
+    "seed_42_fold_4": {
+      "abs_error_median": 1.1102230246251563e-16,
+      "abs_error_max": 4.440892098500626e-16,
+      "top3_x_cols": [
+        "PDI",
+        "solvent dD",
+        "Concentration (mg/ml)"
+      ]
+    }
+  },
+  "fold_consistency": {
+    "seeds": "6 13 42",
+    "n_raters": 15,
+    "w_chance": 0.0666666666666666,
+    "kendall_w": 0.8544211344211344,
+    "w_p": 9.999000099990002e-05,
+    "spearman_mean": 0.8440226440226442,
+    "top3_overlap": 0.6095238095238096,
+    "same_top1": false,
+    "n_x_cols": 12,
+    "row_raters": 3,
+    "row_w_chance": 0.3333333333333333,
+    "row_kendall_w_median": 0.958041958041958,
+    "n_rows": 256
+  }
+}
