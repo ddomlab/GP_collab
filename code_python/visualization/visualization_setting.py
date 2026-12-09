@@ -36,7 +36,7 @@ FEATURE_STABILITY_COLUMNS = [
     "feature_importance_MDI_kendalls_w",
     "feature_importance_SHAP_kendalls_w",
 ]
-HIGHER_IS_BETTER_METRICS = {"r2", "oof_r2", "rusc", "oof_rusc"}
+HIGHER_IS_BETTER_METRICS = {"r2", "oof_r2", "rusc", "oof_rusc", "kendalls_w"}
 EXCLUDED_ANALYSIS_TARGET = "target_irreversible fouling ratio(%)"
 
 

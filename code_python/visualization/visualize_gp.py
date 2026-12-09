@@ -728,6 +728,7 @@ FEATURE_STABILITY_MODEL_METRICS = {
 }
 
 MODELS = ["RF", "XGBR", "NGB", "GpyroHMC", "GPytorchMAP", "MGK"]
+DEFAULT_PAIRWISE_P_VALUE_BINS = (0.0, 0.05, 0.10, 0.50, 0.70, 1.0)
 
 label_conversion_source = {
     "r2": "R²",
@@ -2501,7 +2502,7 @@ def plot_model_profile_comparison(
     runtime_devices: Any = None,
     save_pairwise_statistics: bool = False,
     plot_pairwise_heatmap: bool = False,
-    p_value_bins: tuple[float, ...] = (0.0, 0.05, 0.10, 0.50, 0.70, 1.0),
+    p_value_bins: tuple[float, ...] = DEFAULT_PAIRWISE_P_VALUE_BINS,
     median_diff_limit: Optional[float] = None,
 ) -> pd.DataFrame:
     """
@@ -2776,6 +2777,7 @@ def plot_model_profile_comparison(
 def _prepare_model_feature_importance_stability_data(
     df: pd.DataFrame,
     model_importance_metrics: Mapping[str, str],
+    score_column: str = "lengthscale_kendalls_w",
 ) -> tuple[pd.DataFrame, Dict[str, str]]:
     """Select one Kendall's W source per model in a working data frame."""
     if (
@@ -2826,12 +2828,11 @@ def _prepare_model_feature_importance_stability_data(
 
     # Reuse the generic scalar-metric paths in the existing profile and
     # mean/std functions. The caller's data frame is never mutated.
-    working_metric = "lengthscale_kendalls_w"
     comparison_df = df.copy()
-    comparison_df[working_metric] = np.nan
+    comparison_df[score_column] = np.nan
     for raw_model, metric_column in resolved_metrics.items():
         model_mask = comparison_df["model"] == raw_model
-        comparison_df.loc[model_mask, working_metric] = pd.to_numeric(
+        comparison_df.loc[model_mask, score_column] = pd.to_numeric(
             df.loc[model_mask, metric_column],
             errors="coerce",
         )
@@ -2860,6 +2861,10 @@ def plot_model_feature_importance_stability_profile_comparison(
     high_quality: bool = True,
     save_dir: Optional[Path] = HERE / "result_analysis",
     file_name: Optional[str] = None,
+    save_pairwise_statistics: bool = False,
+    plot_pairwise_heatmap: bool = False,
+    p_value_bins: tuple[float, ...] = DEFAULT_PAIRWISE_P_VALUE_BINS,
+    median_diff_limit: Optional[float] = None,
 ) -> pd.DataFrame:
     """Compare models using a caller-selected stability metric per model.
 
@@ -2874,12 +2879,20 @@ def plot_model_feature_importance_stability_profile_comparison(
     :func:`plot_model_profile_comparison`. Higher Kendall's W is always
     treated as better. Set ``plot_profile=True`` to also draw the underlying
     profile curves.
+
+    Set ``save_pairwise_statistics=True`` to export median paired Kendall's W
+    differences and Holm-adjusted Wilcoxon p-values. Set
+    ``plot_pairwise_heatmap=True`` to plot both in a companion figure. Each
+    matched dataset and target contributes one paired stability difference.
+    The p-value bins and symmetric median scale use the same options as
+    :func:`plot_model_profile_comparison`.
     """
-    working_metric = "lengthscale_kendalls_w"
+    working_metric = "kendalls_w"
     profile_input, resolved_metrics = (
         _prepare_model_feature_importance_stability_data(
             df,
             model_importance_metrics,
+            score_column=working_metric,
         )
     )
 
@@ -2907,6 +2920,10 @@ def plot_model_feature_importance_stability_profile_comparison(
         high_quality=high_quality,
         save_dir=save_dir,
         file_name=file_name,
+        save_pairwise_statistics=save_pairwise_statistics,
+        plot_pairwise_heatmap=plot_pairwise_heatmap,
+        p_value_bins=p_value_bins,
+        median_diff_limit=median_diff_limit,
     )
 
     plot_df["metric"] = "feature_importance_stability"
@@ -3486,6 +3503,8 @@ def _plot_model_pairwise_heatmap(
     )
     if show_density_change:
         effect_label = "Density change (%)"
+    elif metric == "kendalls_w":
+        effect_label = "Median Δ Kendall’s W"
     else:
         metric_label = label_conversion_source.get(metric, metric)
         if metric.lower().startswith("oof_"):
@@ -7289,6 +7308,8 @@ if __name__ == "__main__":
     #         /"P1"
     #     ),
     #     file_name="feature_importance_stability.png",
+    #     save_pairwise_statistics=True,
+    #     plot_pairwise_heatmap=True,
     # )
 
     # plot_model_feature_importance_stability_mean_std_comparison(
