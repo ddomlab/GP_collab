@@ -163,6 +163,7 @@ def metric_higher_is_better(metric: Any) -> bool:
     metric_text = str(metric).strip()
     return (
         metric_text.lower() in HIGHER_IS_BETTER_METRICS
+        or metric_text.lower().startswith("delta_")
         or metric_text in FEATURE_STABILITY_COLUMNS
         or is_feature_stability_metric(metric_text)
     )

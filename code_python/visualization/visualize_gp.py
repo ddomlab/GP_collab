@@ -1,4 +1,5 @@
 import json
+from itertools import combinations
 from pathlib import Path
 from typing import List, Optional, Any, Dict, Mapping
 import os 
@@ -10,6 +11,8 @@ import sys
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from matplotlib.collections import PolyCollection
+from matplotlib.colors import BoundaryNorm, ListedColormap
+from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import Bbox
 
 import numpy as np
@@ -2496,6 +2499,10 @@ def plot_model_profile_comparison(
     file_name: Optional[str] = None,
     tolerance: Any = None,
     runtime_devices: Any = None,
+    save_pairwise_statistics: bool = False,
+    plot_pairwise_heatmap: bool = False,
+    p_value_bins: tuple[float, ...] = (0.0, 0.05, 0.10, 0.50, 0.70, 1.0),
+    median_diff_limit: Optional[float] = None,
 ) -> pd.DataFrame:
     """
     Calculate profile AUCs from master results and draw a model barplot.
@@ -2509,6 +2516,27 @@ def plot_model_profile_comparison(
     Set ``plot_profile=True`` to also draw the performance-profile curves.
     ``profile_options`` is forwarded to ``performance_plot_with_ranks`` and
     can customize that optional profile plot.
+
+    Set ``save_pairwise_statistics=True`` to write one CSV beside the PNG,
+    using the same filename stem. The CSV compares each pair of bars on the
+    underlying metric. Match scores by dataset, target, and seed/fold repeat.
+    If a bar represents multiple kernel configurations, use their median score
+    at each matched point. A metric with saved seed/fold scores, such as
+    ``r2``, contributes one paired difference per matched seed and fold for
+    each dataset-target pair. A scalar metric, such as ``OOF_R2``, contributes
+    one per dataset-target pair. Report the median difference (A minus B)
+    and the two-sided Wilcoxon p-value with Holm correction across the
+    figure's testable pairs. For NLL, also report the predictive density
+    ratio and percentage change for B relative to A at the median gap.
+
+    Set ``plot_pairwise_heatmap=True`` to draw the same statistics in one
+    figure and save it with a ``_pairwise_heatmap.png`` suffix. The left panel
+    shows Holm-adjusted p-values in the lower triangle, with colors set by
+    the increasing ``p_value_bins`` edges from 0 to 1. The right panel shows
+    the median difference (row model minus column model). For NLL, it shows
+    the predictive density percentage change for the row relative to the
+    column at the median gap. The scale is symmetric about zero. Set
+    ``median_diff_limit`` to fix its half-range in the displayed units.
 
     For a mixed CPU/GPU running-time comparison, pass one ``runtime_devices``
     entry for every selected model.
@@ -2629,6 +2657,30 @@ def plot_model_profile_comparison(
     order = config_order.sort_values("sort_key", kind="mergesort")[x_col].tolist()
     order.extend(label for label in plot_df[x_col].drop_duplicates() if label not in order)
 
+    comparisons = None
+    if plot_pairwise_heatmap or (save_pairwise_statistics and save_dir is not None):
+        scores = _profile_scores_from_master_data(
+            df=df,
+            metric=metric,
+            model=model,
+            fp_kernels=fp_kernels,
+            count_kernels=count_kernels,
+            mixing_methods=mixing_methods,
+            kernel_triples=kernel_triples,
+            tree_feature_importance=tree_feature_importance,
+            tolerance_percent=tolerance_percent,
+            p_statistics=p_statistics,
+            top_n=top_n,
+        )
+        comparisons = _profile_pairwise_statistics(
+            scores,
+            plot_df,
+            x_col,
+            order,
+            metric,
+            test_repeats_separately=f"{metric}_seed_fold_scores" in df.columns,
+        )
+
     order_lookup = {label: idx for idx, label in enumerate(order)}
     plot_df["_plot_order"] = plot_df[x_col].map(order_lookup)
     plot_df = (
@@ -2690,23 +2742,33 @@ def plot_model_profile_comparison(
     ax.set_ylim(*y_lim)
     plt.tight_layout()
 
+    heatmap = None
+    if plot_pairwise_heatmap:
+        heatmap = _plot_model_pairwise_heatmap(
+            comparisons, order, metric, fontsize, show_values, p_value_bins, median_diff_limit
+        )
+
     if save_dir is not None:
-        save_dir = ensure_long_path(Path(save_dir))
-        os.makedirs(save_dir, exist_ok=True)
         if file_name is None:
             model_name = "_".join(str(value) for value in (_selection_values(model) or ["all"]))
-            file_name = f"{model_name}_profile_auc_barplot.png"
-        fig.savefig(
-            ensure_long_path(save_dir / file_name),
-            bbox_inches="tight",
-            format="png",
-            dpi=900 if high_quality else 100,
+            file_name = f"{model_name}_profile_auc_barplot"
+        _save_profile_comparison(
+            fig, save_dir, file_name, high_quality,
+            comparisons if save_pairwise_statistics else None,
         )
+        if heatmap is not None:
+            png_path = Path(file_name)
+            stem = png_path.with_suffix("") if png_path.suffix.lower() == ".png" else png_path
+            _save_profile_comparison(
+                heatmap, save_dir, f"{stem}_pairwise_heatmap", high_quality, None
+            )
 
     if show:
         plt.show()
     else:
         plt.close(fig)
+        if heatmap is not None:
+            plt.close(heatmap)
 
     return plot_df
 
@@ -3221,6 +3283,226 @@ def plot_model_mean_std_comparison(
     return summary_df
 
 
+def _save_profile_comparison(
+    fig: plt.Figure,
+    save_dir: Path,
+    file_name: str,
+    high_quality: bool,
+    comparisons: Optional[pd.DataFrame],
+) -> None:
+    save_dir = ensure_long_path(Path(save_dir))
+    os.makedirs(save_dir, exist_ok=True)
+    png_path = save_dir / file_name
+    if png_path.suffix.lower() != ".png":
+        png_path = Path(f"{png_path}.png")
+    fig.savefig(
+        ensure_long_path(png_path),
+        bbox_inches="tight",
+        format="png",
+        dpi=900 if high_quality else 100,
+    )
+    if comparisons is not None:
+        comparisons.to_csv(ensure_long_path(png_path.with_suffix(".csv")), index=False)
+
+
+def _profile_pairwise_statistics(
+    scores: pd.DataFrame,
+    plotted_configurations: pd.DataFrame,
+    label_column: str,
+    method_order: List[str],
+    metric: str,
+    match_kernel_configuration: bool = False,
+    test_repeats_separately: bool = False,
+) -> pd.DataFrame:
+    """Compare underlying metric scores for each pair of bars."""
+    scores = scores.loc[np.isfinite(scores[metric])]
+
+    config_columns = ["model", "fp kernel", "count kernel", "mixing method"]
+    scores = scores.merge(
+        plotted_configurations[config_columns + [label_column]].drop_duplicates(),
+        on=config_columns,
+        how="inner",
+        validate="many_to_one",
+    )
+    if match_kernel_configuration:
+        index_columns = _hybridization_profile_index_columns(scores, include_repeat=True)
+        matched_scores = scores.groupby(
+            index_columns + [label_column], dropna=False, observed=True
+        )[metric].first()
+    else:
+        index_columns = _profile_index_columns(scores, include_repeat=True)
+        scores = scores.drop_duplicates(subset=index_columns + config_columns)
+        matched_scores = scores.groupby(
+            index_columns + [label_column], dropna=False, observed=True
+        )[metric].median()
+    score_matrix = matched_scores.unstack(label_column).reindex(columns=method_order)
+    test_levels = [column for column in index_columns if column != "repeat"]
+    rows = []
+    p_values = []
+    for method_a, method_b in combinations(method_order, 2):
+        differences = (score_matrix[method_a] - score_matrix[method_b]).dropna()
+        test_differences = (
+            differences
+            if test_repeats_separately
+            else differences.groupby(level=test_levels, dropna=False).median()
+        )
+        p_value = np.nan
+        if len(test_differences) >= 2:
+            p_value = (
+                wilcoxon(test_differences, alternative="two-sided").pvalue
+                if test_differences.ne(0).any()
+                else 1.0
+            )
+        p_values.append(p_value)
+        rows.append((
+            metric,
+            method_a,
+            method_b,
+            len(differences),
+            differences.index.get_level_values("dataset").nunique(),
+            len(test_differences),
+            test_differences.median(),
+        ))
+
+    comparisons = pd.DataFrame(rows, columns=[
+        "metric",
+        "method_a",
+        "method_b",
+        "n_matched_scores",
+        "n_datasets",
+        "n_test_cases",
+        "median_paired_score_difference",
+    ])
+    p_values = np.asarray(p_values)
+    testable = np.isfinite(p_values)
+    comparisons["holm_adjusted_p_value"] = np.nan
+    if testable.any():
+        comparisons.loc[testable, "holm_adjusted_p_value"] = pg.multicomp(
+            p_values[testable], method="holm"
+        )[1]
+    if metric.lower() in {"nll", "oof_nll"}:
+        # The A-minus-B NLL gap is a log density ratio for B over A.
+        gap = comparisons["median_paired_score_difference"]
+        comparisons["predictive_density_ratio_b_over_a"] = np.exp(gap)
+        comparisons["predictive_density_percent_change_b_vs_a"] = 100 * np.expm1(gap)
+    return comparisons
+
+
+def _plot_model_pairwise_heatmap(
+    comparisons: pd.DataFrame,
+    model_order: List[str],
+    metric: str,
+    fontsize: int,
+    show_values: bool,
+    p_value_bins: tuple[float, ...],
+    median_diff_limit: Optional[float],
+) -> plt.Figure:
+    bins = np.asarray(p_value_bins, dtype=float)
+    if (
+        bins.ndim != 1 or len(bins) < 2 or bins[0] != 0 or bins[-1] != 1
+        or not np.all(np.diff(bins) > 0)
+    ):
+        raise ValueError("p_value_bins must be strictly increasing edges from 0 to 1.")
+    if median_diff_limit is not None and (
+        not np.isfinite(median_diff_limit) or median_diff_limit <= 0
+    ):
+        raise ValueError("median_diff_limit must be positive and finite.")
+
+    p_values = pd.DataFrame(np.nan, index=model_order, columns=model_order)
+    medians = pd.DataFrame(np.nan, index=model_order, columns=model_order)
+    for model in model_order:
+        medians.loc[model, model] = 0
+    columns = ["method_a", "method_b", "median_paired_score_difference", "holm_adjusted_p_value"]
+    pairs = comparisons[columns].itertuples(index=False, name=None)
+    for model_a, model_b, difference, p_value in pairs:
+        p_values.loc[model_b, model_a] = p_value
+        medians.loc[model_a, model_b] = difference
+        medians.loc[model_b, model_a] = 0.0 if difference == 0 else -difference
+
+    show_density_change = metric.lower() in {"nll", "oof_nll"}
+    if show_density_change:
+        # A row's density relative to a column's uses NLL_column minus NLL_row.
+        with np.errstate(over="ignore"):
+            medians = 100 * np.expm1(-medians)
+        medians = medians.where(np.isfinite(medians)).mask(medians.eq(0), 0.0)
+
+    max_difference = float(np.nanmax(np.abs(medians.to_numpy())))
+    if median_diff_limit is None:
+        maximum = max_difference or 1.0
+        locator = MaxNLocator(nbins=4, symmetric=True)
+        median_diff_limit = float(locator.tick_values(-maximum, maximum)[-1])
+
+    panel_size = max(4.2, 0.60 * len(model_order))
+    fig, (p_ax, median_ax) = plt.subplots(
+        1, 2, figsize=(2 * panel_size + 2.8, panel_size + 2.0), layout="constrained"
+    )
+    tick_size = max(7, min(fontsize - 2, 11))
+    heatmap_options = {
+        "square": True,
+        "linewidths": 1.0,
+        "linecolor": "white",
+        "annot": show_values,
+        "annot_kws": {"fontsize": min(tick_size, 7)},
+        "xticklabels": model_order,
+        "yticklabels": model_order,
+    }
+    colorbar_options = {"shrink": 0.58, "aspect": 29, "fraction": 0.025, "pad": 0.025}
+
+    p_palette = ListedColormap(sns.color_palette("Purples_r", len(bins) - 1))
+    sns.heatmap(
+        p_values,
+        mask=np.triu(np.ones(p_values.shape, dtype=bool)),
+        cmap=p_palette,
+        norm=BoundaryNorm(bins, p_palette.N, clip=True),
+        vmin=0,
+        vmax=1,
+        fmt=".2g",
+        cbar_kws={
+            **colorbar_options,
+            "ticks": (bins[:-1] + bins[1:]) / 2,
+            "spacing": "uniform",
+        },
+        ax=p_ax,
+        **heatmap_options,
+    )
+    p_colorbar = p_ax.collections[0].colorbar
+    p_colorbar.set_ticklabels(
+        [f"<{bins[1]:g}"] + [f"{low:g}–{high:g}" for low, high in zip(bins[1:-1], bins[2:])]
+    )
+    sns.heatmap(
+        medians,
+        cmap="RdBu_r",
+        center=0,
+        vmin=-median_diff_limit,
+        vmax=median_diff_limit,
+        fmt=".2g",
+        cbar_kws={
+            **colorbar_options,
+            "ticks": np.linspace(-median_diff_limit, median_diff_limit, 5),
+            "extend": "both" if max_difference > median_diff_limit else "neither",
+        },
+        ax=median_ax,
+        **heatmap_options,
+    )
+    if show_density_change:
+        effect_label = "Density change (%)"
+    else:
+        metric_label = label_conversion_source.get(metric, metric)
+        if metric.lower().startswith("oof_"):
+            metric_label = f"{metric_label} (OOF)"
+        effect_label = f"Median Δ{metric_label}"
+
+    for ax, label in ((p_ax, "Holm-adjusted p-value"), (median_ax, effect_label)):
+        ax.set_xticklabels(model_order, rotation=45, ha="right", rotation_mode="anchor")
+        ax.set_yticklabels(model_order, rotation=0)
+        ax.tick_params(axis="both", labelsize=tick_size, length=0, pad=5)
+        colorbar = ax.collections[0].colorbar
+        colorbar.set_label(label, fontsize=tick_size, fontweight="bold")
+        colorbar.ax.tick_params(labelsize=tick_size)
+        colorbar.ax.minorticks_off()
+    return fig
+
+
 def plot_hybridization_profile_comparison(
     df: pd.DataFrame,
     model: Any = "GPytorchMAP",
@@ -3245,6 +3527,7 @@ def plot_hybridization_profile_comparison(
     high_quality: bool = True,
     save_dir: Optional[Path] = HERE / "result_analysis",
     file_name: Optional[str] = None,
+    save_pairwise_statistics: bool = False,
 ) -> pd.DataFrame:
     """
     Calculate profile AUCs from master results and compare hybridizations.
@@ -3255,6 +3538,18 @@ def plot_hybridization_profile_comparison(
     every selected kernel configuration and bars summarize mean +/- std across
     those configurations. Set ``plot_profile=True`` to also draw the curves;
     ``profile_options`` customizes that optional profile plot.
+
+    Set ``save_pairwise_statistics=True`` to write one CSV beside the PNG
+    with a row for each pair of bars. Both files share the same filename stem.
+    Scores are matched by dataset, target, fingerprint kernel, count kernel,
+    and seed/fold repeat. Each matched dataset, target, and kernel
+    configuration contributes one paired difference (A minus B) to the
+    reported median and the two-sided Wilcoxon test. When a case has multiple
+    matched repeats, use the median of those differences within that case.
+    The test treats the cases as independent. The CSV lists the number of
+    cases, and Holm correction covers the figure's testable comparisons.
+    For NLL, the CSV also reports the predictive density ratio and percentage
+    change for B relative to A at the median gap.
     """
     calculated_auc_df = _profile_auc_from_master_data(
         df=df,
@@ -3339,6 +3634,27 @@ def plot_hybridization_profile_comparison(
     config_order = config_order.sort_values("sort_key", kind="mergesort")
     order = config_order[x_col].tolist()
     order.extend(label for label in plot_df[x_col].drop_duplicates() if label not in order)
+
+    comparisons = None
+    if save_pairwise_statistics and save_dir is not None:
+        scores = _profile_scores_from_master_data(
+            df=df,
+            metric=metric,
+            model=model,
+            fp_kernels=fp_kernels,
+            count_kernels=count_kernels,
+            mixing_methods=mixing_methods,
+            kernel_triples=kernel_triples,
+            tree_feature_importance=tree_feature_importance,
+        )
+        comparisons = _profile_pairwise_statistics(
+            scores,
+            plot_df,
+            x_col,
+            order,
+            metric,
+            match_kernel_configuration=True,
+        )
 
     order_lookup = {label: idx for idx, label in enumerate(order)}
     plot_df["_plot_order"] = plot_df[x_col].map(order_lookup)
@@ -3477,17 +3793,10 @@ def plot_hybridization_profile_comparison(
     plt.tight_layout()
 
     if save_dir is not None:
-        save_dir = ensure_long_path(Path(save_dir))
-        os.makedirs(save_dir, exist_ok=True)
         if file_name is None:
             model_name = "_".join(str(value) for value in (_selection_values(model) or ["all"]))
-            file_name = f"{model_name}_hybridization_profile_auc_barplot.png"
-        fig.savefig(
-            ensure_long_path(save_dir / file_name),
-            bbox_inches="tight",
-            format="png",
-            dpi=900 if high_quality else 100,
-        )
+            file_name = f"{model_name}_hybridization_profile_auc_barplot"
+        _save_profile_comparison(fig, save_dir, file_name, high_quality, comparisons)
 
     if show:
         plt.show()
@@ -3495,6 +3804,145 @@ def plot_hybridization_profile_comparison(
         plt.close(fig)
 
     return plot_df
+
+
+def _permutation_metric_file_label(metric: str) -> str:
+    metric = metric.upper()
+    return f"{metric.removeprefix('OOF_')}OOF" if metric.startswith("OOF_") else metric
+
+
+def plot_hybridization_permutation_delta_profile(
+    baseline_df: pd.DataFrame,
+    permuted_df: pd.DataFrame,
+    metric: str = "OOF_R2",
+    model: Any = "GPytorchMAP",
+    fp_kernels: Any = None,
+    count_kernels: Any = None,
+    mixing_methods: Any = None,
+    kernel_triples: Any = None,
+    tree_feature_importance: str = "MDI",
+    save_pairwise_statistics: bool = True,
+    change: str = "difference",
+    **plot_options: Any,
+) -> pd.DataFrame:
+    """Compare hybridization methods by their change after permutation.
+
+    Use ``change="difference"`` for the signed change. For higher-is-better
+    metrics, subtract the baseline from the permuted score. For lower-is-
+    better metrics, subtract the permuted score from the baseline. Negative
+    changes indicate a loss in performance.
+
+    Use ``change="ratio"`` for ``r2`` or ``OOF_R2`` to plot (baseline R²
+    minus permuted R²) divided by baseline R². Smaller fractions are better.
+    Ratio mode uses positive baseline R² scores. Output filenames start
+    with ``Δ`` for differences or ``relative_loss_`` for ratios.
+
+    Match the baseline and permutation by dataset, target, model, kernels,
+    and mixing method. For regular metrics, shared seed/fold splits must
+    occupy the same positions in the two stored score lists.
+    OOF metrics use the pooled scores as stored in the two tables.
+    The CSV and returned AUC rows use the selected change measure.
+    """
+    if change not in {"difference", "ratio"}:
+        raise ValueError("change must be 'difference' or 'ratio'.")
+    if change == "ratio" and metric.lower() not in {"r2", "oof_r2"}:
+        raise ValueError("Relative permutation loss is supported for r2 and OOF_R2.")
+
+    selection = {
+        "model": model,
+        "fp_kernels": fp_kernels,
+        "count_kernels": count_kernels,
+        "mixing_methods": mixing_methods,
+        "kernel_triples": kernel_triples,
+        "tree_feature_importance": tree_feature_importance,
+    }
+    fold_column = f"{metric}_seed_fold_scores"
+    use_fold_scores = fold_column in baseline_df.columns
+    if use_fold_scores != (fold_column in permuted_df.columns):
+        raise ValueError(f"Both tables must use the same score format for {metric!r}.")
+
+    baseline_scores = _profile_scores_from_master_data(baseline_df, metric, **selection)
+    permuted_scores = _profile_scores_from_master_data(permuted_df, metric, **selection)
+    if baseline_scores.empty or permuted_scores.empty:
+        raise ValueError(f"No baseline or permuted scores available for {metric!r}.")
+
+    case_columns = ["dataset", "target", "model", "fp kernel", "count kernel", "mixing method"]
+    match_columns = case_columns + ["repeat"]
+    score_columns = match_columns + [metric]
+    matches = baseline_scores[score_columns].merge(
+        permuted_scores[score_columns],
+        on=match_columns,
+        how="inner",
+        suffixes=("_baseline", "_permuted"),
+        validate="one_to_one",
+    )
+    metric_label = label_conversion_source.get(metric, metric)
+    if metric.startswith("OOF_"):
+        metric_label = f"{metric_label} (OOF)"
+
+    baseline = matches[f"{metric}_baseline"]
+    permuted = matches[f"{metric}_permuted"]
+    if change == "ratio":
+        plot_metric = f"relative_{metric}_loss"
+        matches[plot_metric] = (baseline - permuted) / baseline.where(baseline > 0)
+        if metric.lower() == "oof_r2":
+            y_label = (
+                r"Profile AUC of $\mathbf{\frac{R^2_{OOF,base}"
+                r"-R^2_{OOF,perm}}{R^2_{OOF,base}}}$"
+            )
+        else:
+            y_label = f"Profile AUC of relative {metric_label} loss"
+    else:
+        plot_metric = f"delta_{metric}"
+        delta = permuted - baseline
+        matches[plot_metric] = delta if _metric_higher_is_better(metric) else -delta
+        y_label = f"Profile AUC of Δ{metric_label}"
+
+    matches = matches.loc[np.isfinite(matches[plot_metric])]
+    if matches.empty:
+        raise ValueError(f"No finite matched scores for {metric!r} with change={change!r}.")
+
+    if use_fold_scores:
+        repeats = matches.pivot(index=case_columns, columns="repeat", values=plot_metric)
+        # Preserve repeat positions when a score is missing from either table.
+        repeats = repeats.reindex(columns=range(int(repeats.columns.max()) + 1))
+        plot_df = (
+            repeats.apply(list, axis=1)
+            .rename(f"{plot_metric}_seed_fold_scores")
+            .reset_index()
+        )
+    else:
+        plot_df = matches[case_columns + [plot_metric]]
+
+    file_prefix = "relative_loss_" if change == "ratio" else "Δ"
+    metric_file_label = _permutation_metric_file_label(metric)
+    file_name = Path(
+        plot_options.get("file_name")
+        or f"{metric_file_label}_permutation_hybridization_profile"
+    )
+    name = file_name.name.removeprefix("relative_loss_").removeprefix("Δ")
+    legacy_prefix = f"delta_{metric}_"
+    if name.startswith(legacy_prefix):
+        name = f"{metric_file_label}_{name.removeprefix(legacy_prefix)}"
+    plot_options["file_name"] = file_name.with_name(f"{file_prefix}{name}")
+
+    if plot_options.get("plot_profile"):
+        profile_options = dict(plot_options.get("profile_options") or {})
+        curve_path = Path(
+            profile_options.get("file_name") or f"{Path(name).stem}_performance_profile.png"
+        )
+        curve_stem = curve_path.stem.removeprefix("relative_loss_").removeprefix("Δ")
+        profile_options["file_name"] = curve_path.with_name(f"{file_prefix}{curve_stem}.png")
+        plot_options["profile_options"] = profile_options
+
+    plot_options.setdefault("y_label", y_label)
+    return plot_hybridization_profile_comparison(
+        df=plot_df.rename(columns={"dataset": "paper"}),
+        metric=plot_metric,
+        save_pairwise_statistics=save_pairwise_statistics,
+        **selection,
+        **plot_options,
+    )
 
 
 def plot_hybridization_mean_std_comparison(
@@ -4795,6 +5243,40 @@ def _hybridization_profile_auc_dataframe(
     return pd.DataFrame(rows)
 
 
+def _profile_scores_from_master_data(
+    df: pd.DataFrame,
+    metric: str,
+    model: Any,
+    fp_kernels: Any,
+    count_kernels: Any,
+    mixing_methods: Any,
+    kernel_triples: Any,
+    tree_feature_importance: str,
+    tolerance_percent: Optional[float] = None,
+    p_statistics: bool = False,
+    top_n: bool = False,
+) -> pd.DataFrame:
+    """Select and expand the underlying scores used in profile comparisons."""
+    top_n_by_task = (
+        _infer_top_n_by_task(df, kernel_triples=kernel_triples)
+        if top_n
+        else None
+    )
+    df = _filter_kernel_triples(df, kernel_triples, keep_missing=True)
+    return _expand_master_scores_for_profile(
+        df,
+        metric=metric,
+        model=model,
+        fp_kernels=fp_kernels,
+        count_kernels=count_kernels,
+        mixing_methods=mixing_methods,
+        tree_feature_importance=tree_feature_importance,
+        tolerance_percent=tolerance_percent,
+        p_statistics=p_statistics,
+        top_n_by_task=top_n_by_task,
+    )
+
+
 def _calculate_performance_profile_results(
     df: pd.DataFrame,
     metric: str = "r2",
@@ -4812,23 +5294,18 @@ def _calculate_performance_profile_results(
     top_n: bool = False,
 ) -> Dict[str, Any]:
     """Calculate model/kernel profile curves and AUCs without plotting."""
-    top_n_by_task = (
-        _infer_top_n_by_task(df, kernel_triples=kernel_triples)
-        if top_n
-        else None
-    )
-    df = _filter_kernel_triples(df, kernel_triples, keep_missing=True)
-    profile_df = _expand_master_scores_for_profile(
-        df,
+    profile_df = _profile_scores_from_master_data(
+        df=df,
         metric=metric,
         model=model,
         fp_kernels=fp_kernels,
         count_kernels=count_kernels,
         mixing_methods=mixing_methods,
+        kernel_triples=kernel_triples,
         tree_feature_importance=tree_feature_importance,
         tolerance_percent=tolerance_percent,
         p_statistics=p_statistics,
-        top_n_by_task=top_n_by_task,
+        top_n=top_n,
     )
     if profile_df.empty:
         raise ValueError(
@@ -6428,11 +6905,11 @@ if __name__ == "__main__":
 
     # plot_model_profile_comparison(
     #     df=result_df,
-    #     metric="OOF_cvpp_ama",
+    #     metric="OOF_nll",
     #     model=models,
     #     # runtime_devices=runtime_devices,
     #     kernel_triples=selected_kernel_triples,
-    #     y_label="Profile AUC: AMA (OOF)",
+    #     y_label="Profile AUC: NLL (OOF)",
     #     fontsize=17,
     #     figsize=(6.5, 5),
     #     show=True,
@@ -6443,7 +6920,9 @@ if __name__ == "__main__":
     #         / "model_comparison"
     #         / "P1"
     #     ),
-    #     file_name="AMAOOF.png",
+    #     file_name="NLLOOF",
+    #     save_pairwise_statistics=True,
+    #     plot_pairwise_heatmap=True,
     # )
 
     # plot_model_mean_std_comparison(
@@ -6519,50 +6998,50 @@ if __name__ == "__main__":
     #     file_name="R2OOF_GPyroMAP_Bitwise.png",
     # )
     
-    model_kernel_groups = [
-        (
-            "GPytorchMAP",
-            count_kernels,
-            {
-                "Bitwise": fp_bit_kernels,
-                "SK": fp_sk_kernels,
-            },
-        ),
-        (
-            "GpyroHMC",
-            ["Matern32"],
-            {
-                "Bitwise": ["Matern32"],
-                "SK": ["TanimotoMatern32"],
-            },
-        ),
-    ]
-    comparison_mixing_methods = [
-        "sum",
-        "product",
-        "(count:+)x(fp:x)",
-        "(count:x)+(fp:x)",
-    ]
-    comparison_metric_prefixes = {
-        "OOF_cvpp_ama": "AMAOOF",
-        "OOF_R2": "R2OOF",
-        "OOF_nll": "NLLOOF",
-        "OOF_sharpness": "SHARPNESSOOF",
-    }
-    average_y_limits = {
-        "OOF_cvpp_ama": (0, 0.5),
-        "OOF_nll": (0, 5),
-    }
-    profile_dir = (
-        HERE / "result_analysis" / "performance_profile" / "hybridization_comparison"
-    )
-    average_dir = (
-        HERE
-        / "result_analysis"
-        / "average_performance"
-        / "hybridization_comparison"
-        / "overall"
-    )
+    # model_kernel_groups = [
+    #     (
+    #         "GPytorchMAP",
+    #         count_kernels,
+    #         {
+    #             "Bitwise": fp_bit_kernels,
+    #             "SK": fp_sk_kernels,
+    #         },
+    #     ),
+    #     (
+    #         "GpyroHMC",
+    #         ["Matern32"],
+    #         {
+    #             "Bitwise": ["Matern32"],
+    #             "SK": ["TanimotoMatern32"],
+    #         },
+    #     ),
+    # ]
+    # comparison_mixing_methods = [
+    #     "sum",
+    #     "product",
+    #     "(count:+)x(fp:x)",
+    #     "(count:x)+(fp:x)",
+    # ]
+    # comparison_metric_prefixes = {
+    #     "OOF_cvpp_ama": "AMAOOF",
+    #     "OOF_R2": "R2OOF",
+    #     "OOF_nll": "NLLOOF",
+    #     "OOF_sharpness": "SHARPNESSOOF",
+    # }
+    # average_y_limits = {
+    #     "OOF_cvpp_ama": (0, 0.5),
+    #     "OOF_nll": (0, 5),
+    # }
+    # profile_dir = (
+    #     HERE / "result_analysis" / "performance_profile" / "hybridization_comparison"
+    # )
+    # average_dir = (
+    #     HERE
+    #     / "result_analysis"
+    #     / "average_performance"
+    #     / "hybridization_comparison"
+    #     / "overall"
+    # )
 
     # for metric, file_prefix in comparison_metric_prefixes.items():
     #     metric_label = f"{label_conversion_source[metric]} (OOF)"
@@ -6593,7 +7072,8 @@ if __name__ == "__main__":
     #                 **plot_options,
     #                 y_label=f"Profile AUC of {metric_label}",
     #                 save_dir=profile_dir,
-    #                 file_name=f"{file_stem}_{profile_suffix}.png",
+    #                 file_name=f"{file_stem}_{profile_suffix}",
+    #                 save_pairwise_statistics=True,
     #             )
 
     #             if (metric, model, representation) == ("OOF_R2", "GPytorchMAP", "SK"):
@@ -6616,12 +7096,12 @@ if __name__ == "__main__":
     #                     exclude_pce_nll_outlier_folds=True,
     #                 )
 
-    # permutation_mixing_methods = [
-    #     "sum",
-    #     "product",
-    #     "(count:+)x(fp:+)",
-    #     "(count:x)+(fp:x)",
-    # ]
+    permutation_mixing_methods = [
+        "sum",
+        "product",
+        "(count:+)x(fp:+)",
+        "(count:x)+(fp:x)",
+    ]
     # for permutation, data in [
     #     ("permuted_fp", permuted_fp_result),
     #     ("permuted_count", permuted_count_result),
@@ -6662,6 +7142,28 @@ if __name__ == "__main__":
     #         file_name=f"AMAOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
     #     )
 
+    # permutation_metric = "OOF_R2"
+    # permutation_change = "ratio"
+    # permutation_metric_label = _permutation_metric_file_label(permutation_metric)
+    # for permutation, data in [
+    #     ("permuted_fp", permuted_fp_result),
+    #     ("permuted_count", permuted_count_result),
+    # ]:
+    #     plot_hybridization_permutation_delta_profile(
+    #         baseline_df=result_df,
+    #         permuted_df=data,
+    #         metric=permutation_metric,
+    #         fp_kernels=["TanimotoMatern32"],
+    #         count_kernels=["Matern32"],
+    #         mixing_methods=permutation_mixing_methods,
+    #         change=permutation_change,
+    #         fontsize=16,
+    #         figsize=(6, 5),
+    #         show=False,
+    #         save_dir=HERE / "result_analysis" / "performance_profile" / "hybridization_comparison",
+    #         file_name=f"{permutation_metric_label}_GpytorchMAP_SK_{permutation}_hybridization_profile",
+    #     )
+
 
     # plot_hybridization_mean_std_comparison(
     #     df=result_df,
@@ -6696,22 +7198,22 @@ if __name__ == "__main__":
 
 
 
-    plot_profile_auc_heatmap(
-        df=result_df,
-        metric="OOF_R2",
-        model="GPytorchMAP",
-        fp_kernels=["RBF", "Matern32", "Matern52"],
-        count_kernels=["RBF", "Matern32", "Matern52"],
-        mixing_methods=[
-        "sum",
-        "product",
-        "(count:+)x(fp:+)",
-        "(count:x)+(fp:x)",
-        ],
-        figsize=(10, 3.5),
-        save_dir=HERE / "result_analysis" /"performance_profile"/ "heatmap",
-        file_name="R2OOF_GPytorchMAP_Bitwise_heatmap.png",
-    )
+    # plot_profile_auc_heatmap(
+    #     df=result_df,
+    #     metric="OOF_R2",
+    #     model="GPytorchMAP",
+    #     fp_kernels=["RBF", "Matern32", "Matern52"],
+    #     count_kernels=["RBF", "Matern32", "Matern52"],
+    #     mixing_methods=[
+    #     "sum",
+    #     "product",
+    #     "(count:+)x(fp:+)",
+    #     "(count:x)+(fp:x)",
+    #     ],
+    #     figsize=(10, 3.5),
+    #     save_dir=HERE / "result_analysis" /"performance_profile"/ "heatmap",
+    #     file_name="R2OOF_GPytorchMAP_Bitwise_heatmap.png",
+    # )
 
   
 
