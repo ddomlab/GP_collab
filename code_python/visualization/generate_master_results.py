@@ -9,7 +9,10 @@ module.
 
 import json
 import re
+import subprocess
 import sys
+import warnings
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, cast
 
@@ -437,6 +440,29 @@ def _load_score_file(
         return json.load(file), score_path
 
 
+@lru_cache(maxsize=1)
+def _git_lfs_objects_dir() -> Optional[Path]:
+    """Find the local Git LFS object store for this repository."""
+    try:
+        git_dir = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+        )
+        if git_dir.returncode != 0:
+            return None
+        storage = subprocess.run(
+            ["git", "config", "--path", "--get", "lfs.storage"],
+            cwd=HERE,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        return None
+    return Path(git_dir.stdout.strip()) / (storage.stdout.strip() or "lfs") / "objects"
+
+
 def _load_feature_stability_score_file(
     paper_dir: Path,
     model: str,
@@ -445,7 +471,7 @@ def _load_feature_stability_score_file(
     mixing_method: Optional[str] = None,
     use_gpu: bool = False,
 ) -> tuple[Optional[Dict[str, Any]], Optional[Path]]:
-    """Load a COUNT-plus-fingerprint score file unless it is an LFS pointer."""
+    """Load a score file directly or from the local Git LFS object store."""
     score_path = _find_score_path(
         paper_dir,
         model,
@@ -460,10 +486,19 @@ def _load_feature_stability_score_file(
 
     with score_path.open("r", encoding="utf-8") as file:
         first_line = file.readline()
-        if first_line.startswith("version https://git-lfs.github.com/spec/"):
-            return None, score_path
-        file.seek(0)
-        return json.load(file), score_path
+        if first_line.strip() != "version https://git-lfs.github.com/spec/v1":
+            file.seek(0)
+            return json.load(file), score_path
+        pointer = re.fullmatch(r"oid sha256:([0-9a-f]{64})", file.readline().strip())
+
+    objects_dir = _git_lfs_objects_dir()
+    if pointer is not None and objects_dir is not None:
+        oid = pointer.group(1)
+        object_path = ensure_long_path(objects_dir / oid[:2] / oid[2:4] / oid)
+        if object_path.is_file():
+            with object_path.open("r", encoding="utf-8") as file:
+                return json.load(file), score_path
+    return None, score_path
 
 
 def _prediction_path_from_score_path(score_path: Optional[Path]) -> Optional[Path]:
@@ -852,16 +887,19 @@ def extract_feature_importance_stability(
     files are written.
     """
     rows = []
+    unavailable_lfs_scores = []
 
     for paper_name, paper_info in PAPER.items():
         for target in paper_info["target"]:
             paper_dir = RESULTS / paper_name / target
 
             for model in (model for model in MODELS if _is_tree_model(model)):
-                data, _ = _load_feature_stability_score_file(
+                data, score_path = _load_feature_stability_score_file(
                     paper_dir,
                     model,
                 )
+                if data is None and score_path is not None:
+                    unavailable_lfs_scores.append(score_path)
                 values = _feature_row_values(data)
                 if _has_feature_importance_stability(values):
                     rows.append(
@@ -888,7 +926,7 @@ def extract_feature_importance_stability(
                     count_kernel,
                     mixing_method,
                 ) in _count_and_fingerprint_kernel_configs():
-                    data, _ = _load_feature_stability_score_file(
+                    data, score_path = _load_feature_stability_score_file(
                         paper_dir,
                         model,
                         fp_kernel,
@@ -896,6 +934,8 @@ def extract_feature_importance_stability(
                         mixing_method,
                         use_gpu=True,
                     )
+                    if data is None and score_path is not None:
+                        unavailable_lfs_scores.append(score_path)
                     values = _feature_row_values(data)
                     if _has_feature_importance_stability(values):
                         rows.append(
@@ -918,6 +958,14 @@ def extract_feature_importance_stability(
                     paper_dir,
                 )
             )
+
+    if unavailable_lfs_scores:
+        warnings.warn(
+            f"Feature stability skipped {len(unavailable_lfs_scores)} score files "
+            "with unavailable Git LFS objects. Fetch the objects and rerun the extraction. "
+            f"Example: {unavailable_lfs_scores[0]}",
+            stacklevel=2,
+        )
 
     dataframe = pd.DataFrame(
         rows,
@@ -1489,28 +1537,28 @@ def build_master_performance_data(
 
 if __name__ == "__main__":
     # Extract feature stability separately from the performance tables:
-    # extract_feature_importance_stability()
+    extract_feature_importance_stability()
 
     # Choose one feature set and a distinct output name:
-    feature_set: FeatureSet = "count_and_fingerprint"
+    # feature_set: FeatureSet = "count_and_fingerprint"
 
-    output_name = {
-        "HDF": "Tree_HDF",
-        "structure_and_count": "Tree_and_GP_structure_and_count",
-        "count_and_fingerprint": "Tree_and_GP_count_and_fingerprint",
-        "count_and_graph": "MLP_GNN_GP_SNGP_count_and_graph",
-        "count_only": "Tree_and_GP_COUNT_only",
-        "structure_only": "Tree_structure_only",
-        "random_count_permutation": "GP_random_count_permutation",
-        "random_fp_permutation": "GP_random_fp_permutation",
-        "unique_fp_permutation": "GP_unique_fp_permutation",
-    }[feature_set]
+    # output_name = {
+    #     "HDF": "Tree_HDF",
+    #     "structure_and_count": "Tree_and_GP_structure_and_count",
+    #     "count_and_fingerprint": "Tree_and_GP_count_and_fingerprint",
+    #     "count_and_graph": "MLP_GNN_GP_SNGP_count_and_graph",
+    #     "count_only": "Tree_and_GP_COUNT_only",
+    #     "structure_only": "Tree_structure_only",
+    #     "random_count_permutation": "GP_random_count_permutation",
+    #     "random_fp_permutation": "GP_random_fp_permutation",
+    #     "unique_fp_permutation": "GP_unique_fp_permutation",
+    # }[feature_set]
 
-    build_master_performance_data(
-        save_path=RESULTS / "master_performance_data" / output_name,
-        score_metrics=DEFAULT_SCORE_METRICS,
-        feature_set=feature_set,
-    )
+    # build_master_performance_data(
+    #     save_path=RESULTS / "master_performance_data" / output_name,
+    #     score_metrics=DEFAULT_SCORE_METRICS,
+    #     feature_set=feature_set,
+    # )
 
     # ood_type: OODType = "continuous_cluster_OOD"
     # output_name = {

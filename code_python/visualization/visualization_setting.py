@@ -37,6 +37,20 @@ FEATURE_STABILITY_COLUMNS = [
     "feature_importance_SHAP_kendalls_w",
 ]
 HIGHER_IS_BETTER_METRICS = {"r2", "oof_r2", "rusc", "oof_rusc"}
+EXCLUDED_ANALYSIS_TARGET = "target_irreversible fouling ratio(%)"
+
+
+def filter_analysis_targets(df: pd.DataFrame) -> pd.DataFrame:
+    """Exclude irreversible fouling ratio from visualization analyses."""
+    if "target" not in df.columns:
+        return df
+    return df.loc[~df["target"].isin([EXCLUDED_ANALYSIS_TARGET])]
+
+
+def load_analysis_results(path: Path) -> pd.DataFrame:
+    """Read a saved results table and apply the analysis target selection."""
+    return filter_analysis_targets(pd.read_pickle(path))
+
 
 def set_plot_style(
     # font_family="sans-serif",
@@ -241,6 +255,49 @@ def hatch_best_bars(
             bar.set_hatch("xxxxx")
             bar.set_edgecolor(to_hex(np.asarray(to_rgb(color)) * 0.65))
             bar.set_linewidth(0)
+
+
+def nll_outlier_upper_limit(upper_extents: np.ndarray) -> Optional[float]:
+    """Return an axis cap when a tenfold jump separates extreme NLL values."""
+    upper_extents = np.sort(upper_extents[np.isfinite(upper_extents)])
+    gaps = np.flatnonzero(
+        upper_extents[1:] >= 10 * np.maximum(upper_extents[:-1], 1)
+    )
+    if not gaps.size:
+        return None
+    last_visible = max(0.0, upper_extents[gaps[0]])
+    return last_visible + 0.15 * max(last_visible, 1)
+
+
+def annotate_clipped_bar_means(
+    ax: Axes,
+    positions: Iterable[float],
+    means: Iterable[float],
+    upper_extents: Iterable[float],
+    upper_limit: float,
+    fontsize: float,
+    *,
+    padding: float = 3,
+) -> None:
+    """Label the mean where a bar or its upper error whisker is clipped."""
+    for position, mean, upper_extent in zip(positions, means, upper_extents):
+        if upper_extent > upper_limit:
+            ax.annotate(
+                f"↑ {mean:.3g}",
+                xy=(position, upper_limit),
+                xytext=(0, -padding),
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                fontsize=fontsize,
+                fontweight="bold",
+                bbox={
+                    "boxstyle": "square,pad=0.08",
+                    "facecolor": ax.get_facecolor(),
+                    "edgecolor": "none",
+                },
+                clip_on=True,
+            )
 
 
 def apply_vertical_bar_gradients(

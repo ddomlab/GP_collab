@@ -20,6 +20,8 @@ from visualization_setting import (
     TREE_MODELS,
     apply_vertical_bar_gradients,
     ensure_long_path,
+    filter_analysis_targets,
+    load_analysis_results,
 )
 from visualize_gp import (
     _add_datapoint_counts,
@@ -1348,7 +1350,7 @@ def _expand_hdf_depth_bits_scores(
             + ", ".join(sorted(missing_columns))
         )
 
-    hdf_df = df.copy()
+    hdf_df = filter_analysis_targets(df).copy()
     hdf_df["HDF depth"] = pd.to_numeric(
         hdf_df["HDF depth"], errors="coerce"
     )
@@ -1784,13 +1786,15 @@ def plot_hdf_depth_bits_mean_std_heatmap(
 
 if __name__ == "__main__":
     master_device = "GPU"
-    structure_results = pd.read_pickle(
+    structure_results = load_analysis_results(
         MASTER_DATA / f"Tree_and_GP_structure_and_count_{master_device}.pkl"
     )
 
-    HDF_results = pd.read_pickle(MASTER_DATA / "Tree_HDF_CPU.pkl")
+    HDF_results = load_analysis_results(MASTER_DATA / "Tree_HDF_CPU.pkl")
 
-    Count_results = pd.read_pickle(MASTER_DATA / "Tree_and_GP_COUNT_only_GPU.pkl")
+    Count_results = load_analysis_results(
+        MASTER_DATA / "Tree_and_GP_COUNT_only_GPU.pkl"
+    )
     structure_results = add_hdf_configuration_to_structure_results(
         structure_results,
         HDF_results,

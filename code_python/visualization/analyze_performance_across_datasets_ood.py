@@ -15,10 +15,12 @@ import numpy as np
 import pandas as pd
 
 from visualization_setting import (
+    annotate_clipped_bar_means,
     ensure_long_path,
     lighten_color,
     metric_higher_is_better,
     model_type_color,
+    nll_outlier_upper_limit,
     selection_values,
 )
 from visualize_gp import _add_datapoint_counts
@@ -39,6 +41,16 @@ from visualize_ood_gp import (
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SAVE_DIR = HERE / "ood_result_analysis"
+OOD_MODEL_COLORS = {
+    "tree": "#40838B",
+    "gp": "#942727",
+    "gnn": "#4D4E4E",
+    "GNN-GP": "#5E4C5F",
+    "GNN-GP-SN": "#5E4C5F",
+    "GNN-MLP-Ens": "#999999",
+    "MLP-GP": "#FFBB6F",
+    "MLP-GP-SN": "#FFBB6F",
+}
 
 
 def plot_hybridization_performance_vs_data_number(
@@ -414,7 +426,10 @@ def plot_model_performance_by_target(
                 values = summary[summary["evaluation"].eq(evaluation)].set_index(
                     "configuration"
                 ).reindex(order)
-                colors = [model_type_color(value) for value in values["model"]]
+                colors = [
+                    model_type_color(value, palette=OOD_MODEL_COLORS)
+                    for value in values["model"]
+                ]
                 if evaluation == "IID":
                     colors = [lighten_color(color) for color in colors]
                 ax.bar(
@@ -507,6 +522,9 @@ def plot_model_performance_by_target_grid(
     for side-by-side bars with a shared legend. The best mean in each subplot
     is hatched according to the metric's direction.
     ``figsize`` is the size of one subplot and ``ncols`` controls the grid.
+    For NLL, an arrow shows the actual mean if a bar or its upper whisker
+    exceeds the y-axis limit. With no explicit ``y_lim``, each panel caps its
+    axis if a tenfold jump in upper whiskers separates extreme values.
 
     Cluster repeats are averaged before computing the mean and standard
     deviation. Complete cases are determined per target for the selected
@@ -514,6 +532,7 @@ def plot_model_performance_by_target_grid(
     configuration, and split, and records the shared output path.
     """
     metric = _metric_name(metric)
+    is_nll = metric.lower() == "nll"
     if ncols < 1:
         raise ValueError("ncols must be at least 1.")
     if y_lim is not None:
@@ -637,6 +656,23 @@ def plot_model_performance_by_target_grid(
 
     try:
         for ax, ((dataset, target), target_df) in zip(axes_flat, target_groups):
+            panel_y_lim = y_lim
+            if is_nll and panel_y_lim is None:
+                cap = nll_outlier_upper_limit(
+                    (target_df["mean"] + target_df["std"]).to_numpy(dtype=float)
+                )
+                if cap is not None:
+                    lowest_extent = (target_df["mean"] - target_df["std"]).min()
+                    lower = (
+                        lowest_extent - 0.05 * (cap - lowest_extent)
+                        if lowest_extent < 0
+                        else 0.0
+                    )
+                    panel_y_lim = (lower, cap)
+            upper_limit = (
+                panel_y_lim[1] if is_nll and panel_y_lim is not None else None
+            )
+
             order_df = target_df[
                 ["configuration", "_configuration order"]
             ].drop_duplicates().sort_values("_configuration order", kind="stable")
@@ -649,15 +685,20 @@ def plot_model_performance_by_target_grid(
                 values = target_df[target_df["evaluation"].eq(evaluation)].set_index(
                     "configuration"
                 ).reindex(order)
-                colors = [model_type_color(value) for value in values["model"]]
+                colors = [
+                    model_type_color(value, palette=OOD_MODEL_COLORS)
+                    for value in values["model"]
+                ]
                 if evaluation == "IID":
                     colors = [lighten_color(color) for color in colors]
                 means = values["mean"].to_numpy(dtype=float)
+                deviations = values["std"].to_numpy(dtype=float)
+                bar_positions = positions + offsets[evaluation]
                 bars = ax.bar(
-                    positions + offsets[evaluation],
+                    bar_positions,
                     means,
                     width=width,
-                    yerr=values["std"].to_numpy(dtype=float),
+                    yerr=deviations,
                     capsize=3,
                     color=colors,
                     edgecolor="none",
@@ -666,10 +707,27 @@ def plot_model_performance_by_target_grid(
                 plotted_bars.extend(bars)
                 plotted_means.extend(means)
                 plotted_colors.extend(colors)
+                upper_extents = means + deviations
+                if upper_limit is not None:
+                    label_fontsize = max(fontsize - 5, 7)
+                    padding = label_fontsize + 6 if paired and evaluation == "IID" else 3
+                    annotate_clipped_bar_means(
+                        ax,
+                        bar_positions,
+                        means,
+                        upper_extents,
+                        upper_limit,
+                        fontsize=label_fontsize,
+                        padding=padding,
+                    )
                 if show_values:
                     ax.bar_label(
                         bars,
-                        labels=[f"{value:.2f}" for value in values["mean"]],
+                        labels=[
+                            "" if upper_limit is not None and upper_extent > upper_limit
+                            else f"{mean:.2f}"
+                            for mean, upper_extent in zip(means, upper_extents)
+                        ],
                         padding=2,
                         fontsize=max(fontsize - 5, 6),
                         clip_on=True,
@@ -696,8 +754,8 @@ def plot_model_performance_by_target_grid(
             ax.set_xlabel(x_label, fontsize=fontsize)
             ax.set_ylabel(y_label or f"Mean {metric.upper()}", fontsize=fontsize)
             ax.tick_params(axis="both", labelsize=fontsize - 2)
-            if y_lim is not None:
-                ax.set_ylim(*y_lim)
+            if panel_y_lim is not None:
+                ax.set_ylim(*panel_y_lim)
 
         for ax in axes_flat[len(target_groups):]:
             ax.set_visible(False)
@@ -747,44 +805,44 @@ if __name__ == "__main__":
         "NGB",
         "GPytorchMAP",
         "GpyroHMC",
-        "MGK",
-        "GNN-GP",
-        "GNN-GP-SN",
-        "GNN-MLP",
-        "GNN-MLP-Ens",
+        # "MGK",
+        # "GNN-GP",
+        # "GNN-GP-SN",
+        # "GNN-MLP",
+        # "GNN-MLP-Ens",
         "MLP-GP",
         "MLP-GP-SN",
     ]
     selected_kernel_triples = {
-        "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+        # "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
         "GP-MAP": [
             ("Matern32", "Matern32", "(count:x)+(fp:x)"),
             ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
         "GP-HMC": [
-            ("Matern32", "Matern32", "(count:+)x(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
+            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
     }
 
     for ood_type, result_df in ood_results.items():
-        metrics = "nll"
+        metrics = "cvpp_ama"
         plot_model_performance_by_target_grid(
             df=result_df,
             metric=metrics,
             model=models,
             kernel_triples=selected_kernel_triples,
             ood_and_iid=ood_and_iid,
-            y_label="NLL",
-            y_lim=(0, 10),
+            y_label="AMA",
+            # y_lim=(0, 1),
             ncols=3,
             fontsize=15,
-            figsize=(7, 5),
+            figsize=(6, 5),
             show=False,
             high_quality=False,
             save_dir=(
                 DEFAULT_SAVE_DIR / "absolute_metric" / "model_comparison"
-                / "all_targets" / ood_type / metrics.capitalize()
+                / "all_targets" / ood_type
             ),
             file_name=f"{ood_type}_{metrics.capitalize()}_{ood_and_iid.lower()}.png",
         )

@@ -4,7 +4,7 @@ import os
 import re
 from hashlib import sha1
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,16 +13,21 @@ import seaborn as sns
 from matplotlib.patches import Patch
 
 from visualization_setting import (
+    annotate_clipped_bar_means,
     apply_vertical_bar_gradients,
     ensure_long_path,
     hatch_best_bars,
+    load_analysis_results,
     model_config_label as _model_config_label,
     model_config_sort_key as _model_config_sort_key,
     model_type_color as _model_type_color,
+    nll_outlier_upper_limit,
 )
 from visualize_gp import (
+    FEATURE_STABILITY_MODEL_METRICS,
     HYBRIDIZATION_METHOD_COLORS,
     INDIVIDUAL_MODEL_COLORS,
+    MODEL_COMPARISON_KERNEL_TRIPLES,
     _add_datapoint_counts,
     _display_model_name,
     _expand_master_scores_for_profile,
@@ -30,6 +35,7 @@ from visualize_gp import (
     _metric_higher_is_better,
     _mixing_method_label,
     _model_order_sort_key,
+    _prepare_model_feature_importance_stability_data,
     _selection_values,
     load_overall_model_results,
     mixing_methods as DEFAULT_MIXING_METHODS,
@@ -789,6 +795,42 @@ def plot_model_performance_by_target_grid(
     )
 
 
+def plot_model_feature_importance_stability_by_target_grid(
+    df: pd.DataFrame,
+    model_importance_metrics: Mapping[str, str],
+    *,
+    y_label: str = "Kendall's W",
+    y_lim: Optional[tuple] = (0, 1.05),
+    save_dir: Optional[Path] = (
+        HERE / "result_analysis" / "average_performance" / "model_comparison"
+        / "all_targets"
+    ),
+    file_name: str = "feature_importance_stability.png",
+    **grid_options: Any,
+) -> None:
+    """Plot stored Kendall's W scores in panels ordered by dataset-target size.
+
+    The mapping selects a stability source for each model, using the same
+    model and metric names as the overall stability comparison. Each bar
+    uses the stored agreement across CV fold models for one configuration.
+    Kernel filters and layout options are passed to
+    :func:`plot_model_performance_by_target_grid`.
+    """
+    comparison_df, resolved_metrics = _prepare_model_feature_importance_stability_data(
+        df, model_importance_metrics
+    )
+    plot_model_performance_by_target_grid(
+        df=comparison_df,
+        metric="lengthscale_kendalls_w",
+        model=list(resolved_metrics),
+        y_label=y_label,
+        y_lim=y_lim,
+        save_dir=save_dir,
+        file_name=file_name,
+        **grid_options,
+    )
+
+
 def plot_hybridization_performance_by_target_grid(
     df: pd.DataFrame,
     metric: str = "OOF_R2",
@@ -993,7 +1035,7 @@ def _plot_target_performance_grid(
                 positions,
                 means,
                 width=0.67,
-                yerr=error_values,
+                yerr=error_values if error_values.any() else None,
                 capsize=3,
                 color=colors,
                 edgecolor="none",
@@ -1084,24 +1126,14 @@ def _plot_target_performance_grid(
                 ax.set_ylim(displayed_lower, displayed_upper)
 
             if displayed_upper is not None:
-                for position, mean_value, upper_extent in zip(
+                annotate_clipped_bar_means(
+                    ax,
                     positions,
                     means,
                     upper_extents,
-                ):
-                    if upper_extent <= displayed_upper:
-                        continue
-                    ax.annotate(
-                        f"↑ {mean_value:.3g}",
-                        xy=(position, displayed_upper),
-                        xytext=(0, -3),
-                        textcoords="offset points",
-                        ha="center",
-                        va="top",
-                        fontsize=max(fontsize - 5, 7),
-                        fontweight="bold",
-                        clip_on=True,
-                    )
+                    displayed_upper,
+                    fontsize=max(fontsize - 5, 7),
+                )
             if log_y:
                 ax.set_yscale("log")
 
@@ -1411,26 +1443,18 @@ def plot_regular_vs_permuted_fp_performance_by_target(
             upper_extents = (
                 target_df[f"{metric}_mean"] + target_df[f"{metric}_std"]
             ).to_numpy()
-            upper_extents = np.sort(upper_extents[np.isfinite(upper_extents)])
-            # Use a tenfold jump to separate extreme values even when several
-            # bars are outliers. The floor avoids splits near zero.
-            gaps = np.flatnonzero(
-                upper_extents[1:] >= 10 * np.maximum(upper_extents[:-1], 1)
-            )
-            if gaps.size:
-                last_visible = max(0.0, upper_extents[gaps[0]])
-                cap = last_visible + 0.15 * max(last_visible, 1)
-                if requested_lower is None or requested_lower < cap:
-                    upper_limit = cap
-                    if lower_limit is None:
-                        lowest_extent = (
-                            target_df[f"{metric}_mean"] - target_df[f"{metric}_std"]
-                        ).min()
-                        lower_limit = (
-                            lowest_extent - 0.05 * (cap - lowest_extent)
-                            if lowest_extent < 0
-                            else 0.0
-                        )
+            cap = nll_outlier_upper_limit(upper_extents)
+            if cap is not None and (requested_lower is None or requested_lower < cap):
+                upper_limit = cap
+                if lower_limit is None:
+                    lowest_extent = (
+                        target_df[f"{metric}_mean"] - target_df[f"{metric}_std"]
+                    ).min()
+                    lower_limit = (
+                        lowest_extent - 0.05 * (cap - lowest_extent)
+                        if lowest_extent < 0
+                        else 0.0
+                    )
 
         target_df = target_df.copy()
         target_df["_method_rank"] = target_df["mixing method"].map(
@@ -1626,21 +1650,21 @@ if __name__ == "__main__":
     master_device = "GPU"
     result_df = load_overall_model_results(master_device)
 
-    structure_and_count_results = pd.read_pickle(
+    structure_and_count_results = load_analysis_results(
         MASTER_DATA / f"Tree_and_GP_structure_and_count_{master_device}.pkl"
     )
     
-    count_results = pd.read_pickle(
+    count_results = load_analysis_results(
         MASTER_DATA / f"Tree_and_GP_COUNT_only_{master_device}.pkl"
     )
-    permuted_fp_result = pd.read_pickle(
+    permuted_fp_result = load_analysis_results(
         MASTER_DATA / f"GP_random_fp_permutation_{master_device}.pkl"
     )
 
-    unique_permuted_fp_result = pd.read_pickle(
+    unique_permuted_fp_result = load_analysis_results(
         MASTER_DATA / f"GP_unique_fp_permutation_{master_device}.pkl"
     )
-    permuted_count_result = pd.read_pickle(
+    permuted_count_result = load_analysis_results(
         MASTER_DATA / f"GP_random_count_permutation_{master_device}.pkl"
     )
 
@@ -1694,11 +1718,11 @@ if __name__ == "__main__":
         "NGB",
         "GPytorchMAP",
         "GpyroHMC",
-        "MGK",
-        "GNN-GP",
-        "GNN-GP-SN",
-        "GNN-MLP",
-        "GNN-MLP-Ens",
+        # "MGK",
+        # "GNN-GP",
+        # "GNN-GP-SN",
+        # "GNN-MLP",
+        # "GNN-MLP-Ens",
         "MLP-GP",
         "MLP-GP-SN",
     ]
@@ -1720,11 +1744,11 @@ if __name__ == "__main__":
     #     model=models,
     #     kernel_triples=selected_kernel_triples,
     #     y_label="NLL (OOF)",
-    #     y_lim=None,
-    #     y_max_iqr_factor=10.0,
+    #     # y_lim=(0,1),
+    #     # y_max_iqr_factor=10.0,
     #     ncols=3,
     #     fontsize=15,
-    #     figsize=(7, 5),
+    #     figsize=(5, 4),
     #     show=True,
     #     save_dir=(
     #         HERE
@@ -1734,6 +1758,19 @@ if __name__ == "__main__":
     #         / "all_targets"
     #     ),
     #     file_name="OOF_NLL.png",
+    # )
+
+    # feature_importance_df = load_analysis_results(
+    #     MASTER_DATA / "feature_importance_stability.pkl"
+    # )
+    # plot_model_feature_importance_stability_by_target_grid(
+    #     df=feature_importance_df,
+    #     model_importance_metrics=FEATURE_STABILITY_MODEL_METRICS,
+    #     kernel_triples=MODEL_COMPARISON_KERNEL_TRIPLES,
+    #     ncols=3,
+    #     fontsize=15,
+    #     figsize=(5, 4),
+    #     show=True,
     # )
 
 
@@ -1769,33 +1806,34 @@ if __name__ == "__main__":
     # )
 
 
-    # plot_hybridization_performance_vs_data_number(
-    #     df=result_df,
-    #     metric="OOF_sharpness",
-    #     model="GpytorchMAP",
-    #     fp_kernels=["Matern32", "Matern52", "RBF"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     show_all_targets=True,
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:+)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     y_label="Sharpness (OOF)",
-    #     y_lim=(0, 20),
-    #     fontsize=17,
-    #     figsize=(11, 8),
-    #     show=True,
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "average_performance"
-    #         / "hybridization_comparison"
-    #         / "dataset_downbreak"
-    #     ),
-    #     file_name="SHARPNESSOOF_GPytorchMAP_Bitwise_all_config.png",
-    # )
+    plot_hybridization_performance_vs_data_number(
+        df=result_df,
+        metric="OOF_R2",
+        model="GpyroHMC",
+        fp_kernels=["Matern32", ],
+        count_kernels=["Matern32"],
+        show_all_targets=True,
+        mixing_methods=[
+            "sum",
+            "product",
+            "(count:+)x(fp:+)",
+            "(count:x)+(fp:x)",
+        ],
+        y_label="R² (OOF)",
+        y_lim=(0, 1.08),
+        fontsize=17,
+        figsize=(11, 8),
+        high_quality=False,
+        show=True,
+        save_dir=(
+            HERE
+            / "result_analysis"
+            / "average_performance"
+            / "hybridization_comparison"
+            / "dataset_downbreak"
+        ),
+        file_name="R2OOF_GPyroHMC_Bitwise_all_config.png",
+    )
 
 
     # target_grid_dir = (
@@ -1885,7 +1923,7 @@ if __name__ == "__main__":
         permuted_df=unique_permuted_fp_result,
         # count_only_df=count_results,
         permuted_count_df=permuted_count_result,
-        metric="OOF_cvpp_ama",
+        metric="OOF_R2",
         model="GPytorchMAP",
         fp_kernels=[
             "TanimotoMatern32",
@@ -1897,7 +1935,7 @@ if __name__ == "__main__":
             "(count:+)x(fp:+)",
             "(count:x)+(fp:x)",
         ],
-        y_label="AMA (OOF)",
+        y_label="R² (OOF)",
         fontsize=15,
         # y_lim=(0, .5),
         figsize=(6, 5),
@@ -1905,8 +1943,9 @@ if __name__ == "__main__":
         save_dir=Separate_datasets_save,
         gradient_bars=False,
         highlight_best=False,
+        high_quality=False,
         file_name=(
-            "AMAOOF_GPytorchMAP_TanimotoMatern32_Matern32"
+            "R2OOF_GPytorchMAP_TanimotoMatern32_Matern32"
             "_FP_Only_Conly_vs_CFP_vs_Cpermuted_vs_FPpermuted.png"
         ),
     )

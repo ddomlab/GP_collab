@@ -31,6 +31,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 # internal imports
 from visualization_setting import (
+    EXCLUDED_ANALYSIS_TARGET,
     FEATURE_STABILITY_COLUMNS,
     GNN_MODELS,
     MODEL_DISPLAY_NAMES,
@@ -38,9 +39,11 @@ from visualization_setting import (
     TREE_MODELS,
     apply_vertical_bar_gradients,
     display_model_name as _display_model_name,
+    filter_analysis_targets,
     filter_selection as _filter_selection,
     is_feature_stability_metric as _is_feature_stability_metric,
     is_tree_model as _is_tree_model,
+    load_analysis_results,
     metric_higher_is_better as _metric_higher_is_better,
     model_config_label as _model_config_label,
     model_config_sort_key as _model_config_sort_key,
@@ -696,6 +699,31 @@ INDIVIDUAL_MODEL_COLORS = {
     "MGK": "#CB6D01",
 }
 
+MODEL_COMPARISON_KERNEL_TRIPLES = {
+    # "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+    "GP-MAP": [
+        ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+        ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
+    ],
+    "GP-HMC": [
+        ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+        ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
+    ],
+}
+
+FEATURE_STABILITY_MODEL_METRICS = {
+    "RF": "SHAP",
+    "XGBR": "SHAP",
+    "NGB": "SHAP",
+    "GPytorchMAP": "lengthscale",
+    "GpyroHMC": "lengthscale",
+    # "GNN-GP": "GP-SHAP",
+    # "GNN-GP-SN": "GP-SHAP",
+    # "GNN-MLP": "IG",
+    "MLP-GP": "GP-SHAP",
+    "MLP-SNGP": "GP-SHAP",
+}
+
 MODELS = ["RF", "XGBR", "NGB", "GpyroHMC", "GPytorchMAP", "MGK"]
 
 label_conversion_source = {
@@ -870,7 +898,9 @@ def _expand_master_scores_for_profile(
 ) -> pd.DataFrame:
     rows = []
     selected_models = _selection_values(model)
-    model_df = _filter_selection(df, "model", selected_models)
+    model_df = _filter_selection(
+        filter_analysis_targets(df), "model", selected_models
+    )
     model_df = _filter_selection(model_df, "fp kernel", fp_kernels, keep_missing=True)
     model_df = _filter_selection(model_df, "count kernel", count_kernels, keep_missing=True)
     model_df = _filter_selection(model_df, "mixing method", mixing_methods, keep_missing=True)
@@ -1159,13 +1189,14 @@ def _filter_kernel_triples(
     kernel_triples: Any,
     keep_missing: bool = True,
 ) -> pd.DataFrame:
-    """Filter global or model-specific kernel configurations.
+    """Select analysis targets and global or model-specific kernel configurations.
 
     ``kernel_triples`` may be one triple, a list of triples, or a mapping from
     raw/display model names to separate triple selections. With a mapping,
     kernel-bearing models absent from the mapping are excluded. When
     ``keep_missing=True``, kernel-free model rows are retained.
     """
+    df = filter_analysis_targets(df)
     if isinstance(kernel_triples, Mapping):
         if "model" not in df.columns:
             raise ValueError(
@@ -1406,7 +1437,7 @@ def _select_runtime_metric_by_model(
     return runtime_df, metric, runtime_device_map
 
 
-def plot_model_comparison(
+def plot_model_distribution_comparison(
     df: pd.DataFrame,
     metric: str = "r2",
     model: Any = "GPytorchMAP",
@@ -1428,6 +1459,8 @@ def plot_model_comparison(
     runtime_devices: Any = None,
     average_over_tasks: bool = False,
     runtime_folds: int = 1,
+    *,
+    exclude_rf_conversion_outliers: bool = False,
 ) -> pd.DataFrame:
     """
     Make a box plot of a metric score for selected models/kernels.
@@ -1448,7 +1481,15 @@ def plot_model_comparison(
     weight and print the resulting mean for each displayed model
     configuration. This does not change the distributional plot.
     Set ``log_y=True`` to show the y-axis on a log scale.
+    Set ``exclude_rf_conversion_outliers=True`` with ``metric="OOF_nll"``
+    to omit the two RF conversion predictions from seed 42, fold 3.
+    The saved filename then ends in ``_excluded_highest`` before its extension.
     """
+    if exclude_rf_conversion_outliers:
+        if metric != "OOF_nll":
+            raise ValueError("exclude_rf_conversion_outliers requires metric='OOF_nll'.")
+        df = _exclude_rf_conversion_nll_outliers(df)
+
     df, metric, runtime_device_map = _select_runtime_metric_by_model(
         df,
         metric,
@@ -1622,6 +1663,9 @@ def plot_model_comparison(
         if file_name is None:
             model_name = "_".join(str(value) for value in (_selection_values(model) or ["all"]))
             file_name = f"{model_name}_{metric}_boxplot.png"
+        if exclude_rf_conversion_outliers:
+            file_path = Path(file_name)
+            file_name = file_path.with_stem(f"{file_path.stem}_excluded_highest")
         fig.savefig(
             ensure_long_path(save_dir / file_name),
             bbox_inches="tight",
@@ -1655,16 +1699,29 @@ def plot_model_feature_importance_stability_comparison(
     high_quality: bool = True,
     save_dir: Optional[Path] = HERE / "result_analysis",
     file_name: Optional[str] = None,
+    *,
+    model_importance_metrics: Optional[Mapping[str, str]] = None,
 ) -> pd.DataFrame:
-    """
-    Plot feature-importance stability across selected model configurations.
+    """Plot half-violin distributions of Kendall's W by model configuration.
 
-    GP-style models use ``lengthscale_kendalls_w``. Tree models use either
-    ``feature_importance_MDI_kendalls_w`` or
-    ``feature_importance_SHAP_kendalls_w``, selected with
-    ``tree_feature_importance="MDI"`` or ``"SHAP"``.
+    ``model_importance_metrics`` selects the models and the stability metric
+    for each, as in :func:`plot_model_feature_importance_stability_profile_comparison`.
+    With no mapping, GP-style models use lengthscale stability and tree models
+    use ``tree_feature_importance`` (MDI or SHAP).
+    Set ``dataset_as_experiment_points=True`` to use one value per dataset,
+    target, and model configuration, as in the mean and SD comparison.
     """
-    tree_stability_col = _tree_feature_stability_column(tree_feature_importance)
+    resolved_metrics = {}
+    tree_stability_col = None
+    if model_importance_metrics is None:
+        tree_stability_col = _tree_feature_stability_column(tree_feature_importance)
+    else:
+        df, resolved_metrics = _prepare_model_feature_importance_stability_data(
+            df,
+            model_importance_metrics,
+        )
+        model = list(resolved_metrics)
+
     required_columns = {
         "paper",
         "target",
@@ -1683,14 +1740,18 @@ def plot_model_feature_importance_stability_comparison(
 
     filtered_df = _filter_kernel_triples(df, kernel_triples, keep_missing=True)
     filtered_df = _filter_selection(filtered_df, "model", model)
-    if filtered_df["model"].apply(_is_tree_model).any() and tree_stability_col not in df.columns:
+    if (
+        tree_stability_col is not None
+        and tree_stability_col not in df.columns
+        and filtered_df["model"].apply(_is_tree_model).any()
+    ):
         raise ValueError(f"df is missing required column: {tree_stability_col}")
 
     rows = []
     for _, row in filtered_df.iterrows():
         stability_col = (
             tree_stability_col
-            if _is_tree_model(row["model"])
+            if tree_stability_col is not None and _is_tree_model(row["model"])
             else "lengthscale_kendalls_w"
         )
         try:
@@ -1700,6 +1761,7 @@ def plot_model_feature_importance_stability_comparison(
         if np.isnan(stability_value):
             continue
 
+        source_col = resolved_metrics.get(row["model"], stability_col)
         rows.append({
             "dataset": row["paper"],
             "target": row["target"],
@@ -1707,7 +1769,7 @@ def plot_model_feature_importance_stability_comparison(
             "fp kernel": row["fp kernel"],
             "count kernel": row["count kernel"],
             "mixing method": row["mixing method"],
-            "feature stability source": _feature_stability_source_label(stability_col),
+            "feature stability source": _feature_stability_source_label(source_col),
             "feature stability": stability_value,
         })
 
@@ -1715,8 +1777,7 @@ def plot_model_feature_importance_stability_comparison(
     if plot_df.empty:
         raise ValueError(
             "No feature-importance stability values found for "
-            f"model={model}, kernel_triples={kernel_triples}, and "
-            f"tree_feature_importance={tree_feature_importance}."
+            f"model={model} and kernel_triples={kernel_triples}."
         )
 
     x_col = "model configuration"
@@ -1811,8 +1872,10 @@ def plot_model_feature_importance_stability_comparison(
         os.makedirs(save_dir, exist_ok=True)
         if file_name is None:
             model_name = "_".join(str(value) for value in (_selection_values(model) or ["all"]))
-            tree_source = _feature_stability_source_label(tree_stability_col).lower()
-            file_name = f"{model_name}_{tree_source}_feature_stability_comparison.png"
+            if tree_stability_col is not None:
+                tree_source = _feature_stability_source_label(tree_stability_col).lower()
+                model_name = f"{model_name}_{tree_source}"
+            file_name = f"{model_name}_feature_stability_comparison.png"
         fig.savefig(
             ensure_long_path(save_dir / file_name),
             bbox_inches="tight",
@@ -2147,7 +2210,7 @@ def plot_feature_importance_difference_distribution(
         )
 
 
-def plot_hybridization_method_comparison(
+def plot_hybridization_method_distribution_comparison(
     df: pd.DataFrame,
     metric: str = "r2",
     model: Any = "GPytorchMAP",
@@ -2661,6 +2724,7 @@ def _prepare_model_feature_importance_stability_data(
     if "model" not in df.columns:
         raise ValueError("df is missing required column: model")
 
+    df = filter_analysis_targets(df)
     available_models = df["model"].dropna().astype(str).drop_duplicates().tolist()
     model_aliases = {}
     for raw_model in available_models:
@@ -3459,6 +3523,7 @@ def plot_hybridization_mean_std_comparison(
     log_y: bool = False,
     runtime_folds: int = 1,
     runtime_unit: str = "seconds",
+    exclude_pce_nll_outlier_folds: bool = False,
 ) -> pd.DataFrame:
     """Compare hybridization methods using task-level mean +/- std.
 
@@ -3474,7 +3539,13 @@ def plot_hybridization_mean_std_comparison(
     means on a logarithmic axis. Set ``y_max_iqr_factor`` to limit the visible
     upper range to Q3 + factor * IQR of the task values. Bars or error bars
     above that range are clipped and annotated with their actual mean.
+    For ``metric="OOF_nll"``, set ``exclude_pce_nll_outlier_folds=True`` to
+    recompute calculated PCE scores for GPytorchMAP similarity kernels after
+    excluding seed/fold NLL values above 100. The adjusted filename ends in
+    ``_excluded_highest`` before its extension.
     """
+    if exclude_pce_nll_outlier_folds and metric != "OOF_nll":
+        raise ValueError("exclude_pce_nll_outlier_folds requires metric='OOF_nll'.")
     if y_lim is not None and (
         len(y_lim) != 2
         or not np.isfinite(y_lim).all()
@@ -3518,6 +3589,8 @@ def plot_hybridization_mean_std_comparison(
         kernel_triples,
         keep_missing=False,
     )
+    if exclude_pce_nll_outlier_folds:
+        filtered_df = _exclude_pce_nll_outlier_folds(filtered_df)
     task_df = _expand_master_scores_for_profile(
         filtered_df,
         metric=metric,
@@ -3738,7 +3811,7 @@ def plot_hybridization_mean_std_comparison(
         )
         ax.set_ylim(displayed_lower, robust_upper + padding)
 
-    lower, upper = ax.get_ylim()
+    _, upper = ax.get_ylim()
     error_tops = mean_values + std_values
     has_clipped_upper_range = (
         y_lim is not None or y_max_iqr_factor is not None
@@ -3763,33 +3836,46 @@ def plot_hybridization_mean_std_comparison(
                 clip_on=True,
             )
 
+    value_labels = []
     if show_values:
-        if log_y:
-            label_factor = (upper / lower) ** 0.02
-            label_positions = error_tops * label_factor
-            required_upper = float(error_tops.max()) * label_factor**3
-        else:
-            label_offset = 0.02 * (upper - lower)
-            label_positions = error_tops + label_offset
-            required_upper = float(error_tops.max()) + 3 * label_offset
-        for bar, row, label_y in zip(
-            bars, summary_df.itertuples(index=False), label_positions
+        for bar, row, error_top in zip(
+            bars, summary_df.itertuples(index=False), error_tops
         ):
-            if has_clipped_upper_range and label_y > upper:
+            if has_clipped_upper_range and error_top > upper:
                 continue
-            ax.text(
-                bar.get_x() + bar.get_width() / 2,
-                label_y,
+            label = ax.annotate(
                 f"{row.mean:.2f} ± {row.std:.2f}",
+                xy=(bar.get_x() + bar.get_width() / 2, error_top),
+                xytext=(0, 4),
+                textcoords="offset points",
                 ha="center",
                 va="bottom",
                 fontsize=fontsize - 2,
                 clip_on=has_clipped_upper_range,
             )
-        if y_lim is None and y_max_iqr_factor is None:
-            ax.set_ylim(lower, max(upper, required_upper))
+            value_labels.append(label)
 
     plt.tight_layout()
+    if value_labels:
+        fig.draw_without_rendering()
+        border_padding = 3 * fig.dpi / 72
+        for label in value_labels:
+            label_top = label.get_window_extent().y1
+            if label_top + border_padding <= ax.bbox.y1:
+                continue
+            if has_clipped_upper_range:
+                label.set_position((0, -4))
+                label.set_verticalalignment("top")
+                continue
+
+            anchor_x, anchor_y = ax.transData.transform(label.xy)
+            label_height_fraction = (label_top - anchor_y + border_padding) / ax.bbox.height
+            if label_height_fraction < 1:
+                # Expand the scale so the anchor leaves room for the label in pixels.
+                top_y = ax.bbox.y0 + (anchor_y - ax.bbox.y0) / (1 - label_height_fraction)
+                required_upper = ax.transData.inverted().transform((anchor_x, top_y))[1]
+                ax.set_ylim(top=required_upper)
+
     if save_dir is not None:
         save_dir = ensure_long_path(Path(save_dir))
         os.makedirs(save_dir, exist_ok=True)
@@ -3801,6 +3887,9 @@ def plot_hybridization_mean_std_comparison(
             file_name = (
                 f"{model_name}_{metric}_hybridization_mean_std_comparison.png"
             )
+        if exclude_pce_nll_outlier_folds:
+            file_path = Path(file_name)
+            file_name = file_path.with_stem(f"{file_path.stem}_excluded_highest")
         fig.savefig(
             ensure_long_path(save_dir / file_name),
             bbox_inches="tight",
@@ -5495,6 +5584,7 @@ def plot_profile_auc_heatmap(
 
 def _datapoint_lookup() -> Dict[tuple[str, str], Any]:
     datapoint_lookup = {}
+    # PAPER also supplies the target list for master-table generation.
     for paper_name, paper_info in PAPER.items():
         targets = paper_info.get("target", [])
         n_datapoints = paper_info.get("n_datapoints", [])
@@ -5504,7 +5594,8 @@ def _datapoint_lookup() -> Dict[tuple[str, str], Any]:
                 f"but {len(n_datapoints)} datapoint counts."
             )
         for target, n_data in zip(targets, n_datapoints):
-            datapoint_lookup[(paper_name, target)] = n_data
+            if target != EXCLUDED_ANALYSIS_TARGET:
+                datapoint_lookup[(paper_name, target)] = n_data
 
     return datapoint_lookup
 
@@ -6184,10 +6275,10 @@ def load_overall_model_results(master_device: str = "GPU") -> pd.DataFrame:
     if master_device not in {"CPU", "GPU"}:
         raise ValueError("master_device must be either 'CPU' or 'GPU'.")
 
-    count_and_fingerprint_result = pd.read_pickle(
+    count_and_fingerprint_result = load_analysis_results(
         MASTER_DATA / f"Tree_and_GP_count_and_fingerprint_{master_device}.pkl"
     )
-    deep_kernel_result = pd.read_pickle(
+    deep_kernel_result = load_analysis_results(
         MASTER_DATA
         / f"MLP_GNN_GP_SNGP_count_and_graph_{master_device}.pkl"
     )
@@ -6248,58 +6339,61 @@ def _exclude_rf_conversion_nll_outliers(result_df: pd.DataFrame) -> pd.DataFrame
     return plot_df
 
 
+def _exclude_pce_nll_outlier_folds(result_df: pd.DataFrame) -> pd.DataFrame:
+    """Recompute pooled PCE NLL using the retained folds for each SK configuration."""
+    paper = (
+        "Beyond molecular structure_ critically assessing machine learning for "
+        "designing organic photovoltaic materials and devices"
+    )
+    task = (
+        result_df["paper"].eq(paper)
+        & result_df["target"].eq("target_calculated PCE (%)")
+        & result_df["model"].eq("GPytorchMAP")
+        & result_df["fp kernel"].isin(fp_sk_kernels)
+    )
+    if not task.any():
+        return result_df
+
+    # In the five-fold split, the first folds receive any extra observations.
+    n_folds = 5
+    fold_size, remainder = divmod(PAPER[paper]["n_datapoints"][0], n_folds)
+    fold_sizes = fold_size + (np.arange(n_folds) < remainder)
+    adjusted_scores = []
+    columns = ["OOF_nll", "nll_seed_fold_scores"]
+    for pooled_nll, fold_scores in result_df.loc[task, columns].itertuples(index=False, name=None):
+        scores = np.asarray(_coerce_score_list(fold_scores), dtype=float)
+        # The largest retained fold NLL is 16.21 and the smallest excluded is 653.39.
+        outliers = scores > 100
+        if not outliers.any():
+            adjusted_scores.append(pooled_nll)
+            continue
+
+        weights = np.tile(fold_sizes, len(scores) // n_folds)
+        if len(weights) != len(scores) or not np.isclose(
+            np.average(scores, weights=weights), float(pooled_nll)
+        ):
+            raise ValueError("Stored PCE fold scores do not reproduce pooled OOF NLL.")
+        keep = ~outliers
+        if not keep.any():
+            raise ValueError("PCE NLL exclusion would remove all folds in a configuration.")
+        adjusted_scores.append(np.average(scores[keep], weights=weights[keep]))
+
+    plot_df = result_df.copy()
+    plot_df.loc[task, "OOF_nll"] = adjusted_scores
+    return plot_df
+
+
 if __name__ == "__main__":
     master_device = "GPU"
     result_df = load_overall_model_results(master_device)
     
-    permuted_fp_result = pd.read_pickle(
+    permuted_fp_result = load_analysis_results(
         MASTER_DATA / f"GP_random_fp_permutation_{master_device}.pkl"
     )
 
-    permuted_count_result = pd.read_pickle(
+    permuted_count_result = load_analysis_results(
         MASTER_DATA / f"GP_random_count_permutation_{master_device}.pkl"
     )
-    #"r2", "nll", "cvpp_ama", "ece"
-    # for metric in ["feature_stability"]:
-    #     tree_fi = "MDI"  # or "SHAP"
-    #     plot_model_profile_comparison(
-    #         df=result_df,
-    #         model=["RF", "XGBR", "NGB", "GPytorchMAP", "GpyroHMC"],
-    #         kernel_triples=[
-    #             ("Matern32", "Matern32", "product"),
-    #             ("TanimotoMatern32", "Matern32", "product"),
-    #             # ("Graph", "Matern32", "product"),
-    #         ],
-    #         metric=metric,
-    #         tree_feature_importance=tree_fi,
-    #         plot_profile=True,
-    #         profile_options={
-    #             "legend_ncols": 2,
-    #             "fontsize": 17,
-    #             "figsize": (7, 5),
-    #             "show_error_band": False,
-    #             "save_dir": HERE / "result_analysis",
-    #             "file_name": f"{metric}_{tree_fi}_lengthscale_model_performance_profile_curve_comparison.png",
-    #         },
-    #         y_label=f"Profile AUC of feature stability",
-    #         fontsize=17,
-    #         figsize=(5, 5),
-    #         save_dir=HERE / "result_analysis",
-    #         file_name=f"{metric}_{tree_fi}_lengthscale_model_profile_comparison.png",
-    #     )
-
-    # plot_profile_auc_heatmap(
-    #     df=result_df,
-    #     metric="r2",
-    #     fontsize=13.4,
-    #     figsize=(15, 4.1),
-    #     model=["GPytorchMAP"],
-    #     fp_kernels=["RBF", "Matern32", "Matern52"],
-    #     count_kernels=["RBF", "Matern32", "Matern52"],
-    #     # title="GPyTorch MAP R² Profile AUC Heatmap",
-    #     save_dir=HERE / "result_analysis",
-    #     file_name="GPytorchMAP_bitwise_r2_profile_auc_heatmap.png",
-    # )
 
     models = [
         "RF",
@@ -6329,66 +6423,16 @@ if __name__ == "__main__":
         "GPU",
         "GPU",
     ]
-    selected_kernel_triples = {
-        # "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
-        "GP-MAP": [
-            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
-        ],
-        "GP-HMC": [
-            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
-        ],
-    }
-    # plot_model_comparison(
-    #     df=result_df,
-    #     metric="Running time",
-    #     model=models,
-    #     runtime_devices=runtime_devices,
-    #     runtime_folds=5,
-    #     kernel_triples=selected_kernel_triples,
-    #     y_label="Running Time (s)",
-    #     fontsize=17,
-    #     show=True,
-    #     figsize=(8, 5),
-    #     log_y=True,
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "score_distribution"
-    #         / "model_comparison"
-    #     ),
-    #     file_name="running_time_cpu_gpu.png",
-    # )
+    selected_kernel_triples = MODEL_COMPARISON_KERNEL_TRIPLES
 
-    # plot_model_comparison(
-    #     df=result_df,
-    #     metric="cdf_ama",
-    #     model=models,
-    #     # runtime_devices=runtime_devices,
-    #     # runtime_folds=5,
-    #     kernel_triples=selected_kernel_triples,
-    #     y_label="AMA",
-    #     fontsize=17,
-    #     show=True,
-    #     figsize=(8, 5),
-    #     # log_y=True,
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "score_distribution"
-    #         / "model_comparison"
-    #     ),
-    #     file_name="CDFAMA.png",
-    # )
 
     # plot_model_profile_comparison(
     #     df=result_df,
-    #     metric="OOF_nll",
+    #     metric="OOF_cvpp_ama",
     #     model=models,
     #     # runtime_devices=runtime_devices,
     #     kernel_triples=selected_kernel_triples,
-    #     y_label="Profile AUC: NLL (OOF)",
+    #     y_label="Profile AUC: AMA (OOF)",
     #     fontsize=17,
     #     figsize=(6.5, 5),
     #     show=True,
@@ -6399,24 +6443,24 @@ if __name__ == "__main__":
     #         / "model_comparison"
     #         / "P1"
     #     ),
-    #     file_name="NLLOOF.png",
+    #     file_name="AMAOOF.png",
     # )
 
     # plot_model_mean_std_comparison(
     #     df=result_df,
-    #     metric="OOF_nll",
+    #     metric="OOF_cvpp_ama",
     #     # exclude_rf_conversion_outliers=True,
     #     model=models,
     #     # runtime_devices=runtime_devices,
     #     # runtime_folds=5,
     #     kernel_triples=selected_kernel_triples,
-    #     y_label="NLL (OOF)",
+    #     y_label="AMA (OOF)",
     #     fontsize=17,
     #     value_fontsize=10,
     #     figsize=(6.5, 5),
-    #     y_lim=(0, 12),
+    #     y_lim=(0, .5),
     #     # log_y=True,
-    #     show_values=False,
+    #     show_values=True,
     #     gradient_bars=False,
     #     show=True,
     #     save_dir=(
@@ -6426,14 +6470,39 @@ if __name__ == "__main__":
     #         / "model_comparison"
     #         / "P1"
     #     ),
-    #     file_name="NLLOOF.png",
+    #     file_name="AMAOOF.png",
     # )
 
-    # plot_hybridization_method_comparison(
+    # plot_model_distribution_comparison(
+    #     df=result_df,
+    #     metric="running time",
+    #     # exclude_rf_conversion_outliers=True,
+    #     runtime_devices=runtime_devices,
+    #     runtime_folds=5,
+    #     model=models,
+    #     kernel_triples=selected_kernel_triples,
+    #     # dataset_as_experiment_points=True,
+    #     y_label="Running Time (s)",
+    #     fontsize=17,
+    #     figsize=(6.5, 5),
+    #     # y_lim=(-1, 12),
+    #     show=True,
+    #     log_y=True,
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "score_distribution"
+    #         / "model_comparison"
+    #         / "P1"
+    #     ),
+    #     file_name="running_time_cpu_gpu.png",
+    # )
+
+    # plot_hybridization_method_distribution_comparison(
     #     df=result_df,
     #     metric="OOF_R2",
-    #     model="GpyroHMC",
-    #     fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF"],
+    #     model="GPytorchMAP",
+    #     fp_kernels=["RBF", "Matern32", "Matern52"],
     #     count_kernels=["RBF", "Matern32", "Matern52"],
     #     mixing_methods=[
     #         "sum",
@@ -6441,32 +6510,111 @@ if __name__ == "__main__":
     #         "(count:+)x(fp:x)",
     #         "(count:x)+(fp:x)",
     #         ],
-    #     figsize=(5, 5),
+    #     y_lim=(0,1),
+    #     figsize=(6, 5),
     #     fontsize=17,
-    #     y_label="R²",
+    #     y_label="R² (OOF)",
     #     show=True,
     #     save_dir=HERE / "result_analysis"/"score_distribution"/"hybridization_comparison",
-    #     file_name="R2OOF_GpyroHMC_SK.png",
+    #     file_name="R2OOF_GPyroMAP_Bitwise.png",
     # )
     
-    # plot_hybridization_profile_comparison(
-    #     df=result_df,
-    #     model="GpyroHMC",
-    #     metric="OOF_R2",
-    #     fp_kernels=["TanimotoMatern32"],
-    #     count_kernels=["Matern32"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:x)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     y_label="Profile AUC of R² (OOF)",
-    #     fontsize=16,
-    #     figsize=(6, 5),
-    #     save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-    #     file_name="R2OOF_GpyroHMC_SK_avg_over_config.png",
-    # )
+    model_kernel_groups = [
+        (
+            "GPytorchMAP",
+            count_kernels,
+            {
+                "Bitwise": fp_bit_kernels,
+                "SK": fp_sk_kernels,
+            },
+        ),
+        (
+            "GpyroHMC",
+            ["Matern32"],
+            {
+                "Bitwise": ["Matern32"],
+                "SK": ["TanimotoMatern32"],
+            },
+        ),
+    ]
+    comparison_mixing_methods = [
+        "sum",
+        "product",
+        "(count:+)x(fp:x)",
+        "(count:x)+(fp:x)",
+    ]
+    comparison_metric_prefixes = {
+        "OOF_cvpp_ama": "AMAOOF",
+        "OOF_R2": "R2OOF",
+        "OOF_nll": "NLLOOF",
+        "OOF_sharpness": "SHARPNESSOOF",
+    }
+    average_y_limits = {
+        "OOF_cvpp_ama": (0, 0.5),
+        "OOF_nll": (0, 5),
+    }
+    profile_dir = (
+        HERE / "result_analysis" / "performance_profile" / "hybridization_comparison"
+    )
+    average_dir = (
+        HERE
+        / "result_analysis"
+        / "average_performance"
+        / "hybridization_comparison"
+        / "overall"
+    )
+
+    # for metric, file_prefix in comparison_metric_prefixes.items():
+    #     metric_label = f"{label_conversion_source[metric]} (OOF)"
+    #     profile_suffix = (
+    #         "avg_over_config"
+    #         if metric == "OOF_R2"
+    #         else "hybridization_profile_comparison_avg_over_config"
+    #     )
+    #     for model, selected_count_kernels, fp_kernel_groups in model_kernel_groups:
+    #         # Match the capitalization of the existing MAP plot filenames.
+    #         file_model = (
+    #             "GpytorchMAP" if model == "GPytorchMAP" and metric != "OOF_R2" else model
+    #         )
+    #         for representation, fp_kernels in fp_kernel_groups.items():
+    #             file_stem = f"{file_prefix}_{file_model}_{representation}"
+    #             plot_options = dict(
+    #                 df=result_df,
+    #                 model=model,
+    #                 metric=metric,
+    #                 fp_kernels=fp_kernels,
+    #                 count_kernels=selected_count_kernels,
+    #                 mixing_methods=comparison_mixing_methods,
+    #                 fontsize=16,
+    #                 figsize=(6, 5),
+    #                 show=False,
+    #             )
+    #             plot_hybridization_profile_comparison(
+    #                 **plot_options,
+    #                 y_label=f"Profile AUC of {metric_label}",
+    #                 save_dir=profile_dir,
+    #                 file_name=f"{file_stem}_{profile_suffix}.png",
+    #             )
+
+    #             if (metric, model, representation) == ("OOF_R2", "GPytorchMAP", "SK"):
+    #                 plot_options["mixing_methods"] = [
+    #                     "(count:+)x(fp:+)" if method == "(count:+)x(fp:x)" else method
+    #                     for method in comparison_mixing_methods
+    #                 ]
+
+    #             average_options = dict(
+    #                 plot_options,
+    #                 y_label=metric_label,
+    #                 y_lim=average_y_limits.get(metric),
+    #                 save_dir=average_dir,
+    #                 file_name=f"{file_stem}_hybridization.png",
+    #             )
+    #             plot_hybridization_mean_std_comparison(**average_options)
+    #             if (metric, model, representation) == ("OOF_nll", "GPytorchMAP", "SK"):
+    #                 plot_hybridization_mean_std_comparison(
+    #                     **average_options,
+    #                     exclude_pce_nll_outlier_folds=True,
+    #                 )
 
     # permutation_mixing_methods = [
     #     "sum",
@@ -6481,29 +6629,29 @@ if __name__ == "__main__":
     #     plot_hybridization_profile_comparison(
     #         df=data,
     #         model="GpytorchMAP",
-    #         metric="OOF_nll",
+    #         metric="OOF_cvpp_ama",
     #         fp_kernels=["TanimotoMatern32"],
     #         count_kernels=["Matern32"],
     #         mixing_methods=permutation_mixing_methods,
-    #         y_label="Profile AUC of NLL (OOF)",
+    #         y_label="Profile AUC of AMA (OOF)",
     #         fontsize=16,
     #         figsize=(6, 5),
     #         y_lim=(0, 1),
     #         save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-    #         file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization_profile.png",
+    #         file_name=f"AMAOOF_GpytorchMAP_SK_{permutation}_hybridization_profile.png",
     #     )
 
     #     plot_hybridization_mean_std_comparison(
     #         df=data,
     #         model="GpytorchMAP",
-    #         metric="OOF_nll",
+    #         metric="OOF_cvpp_ama",
     #         fp_kernels=["TanimotoMatern32"],
     #         count_kernels=["Matern32"],
     #         mixing_methods=permutation_mixing_methods,
     #         fontsize=16,
     #         figsize=(6, 5),
-    #         # y_lim=(0, .5),
-    #         y_label="NLL (OOF)",
+    #         y_lim=(0, .5),
+    #         y_label="AMA (OOF)",
     #         save_dir=(
     #             HERE
     #             / "result_analysis"
@@ -6511,29 +6659,8 @@ if __name__ == "__main__":
     #             / "hybridization_comparison"
     #             / "overall"
     #         ),
-    #         file_name=f"NLLOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
+    #         file_name=f"AMAOOF_GpytorchMAP_SK_{permutation}_hybridization.png",
     #     )
-
-
-
-    # plot_hybridization_profile_comparison(
-    #     df=result_df,
-    #     model="GpytorchMAP",
-    #     metric="OOF_sharpness",
-    #     fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF", "Tanimoto"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:x)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     y_label="Profile AUC of Sharpness (OOF)",
-    #     fontsize=16,
-    #     figsize=(6, 5),
-    #     save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-    #     file_name="SHARPNESSOOF_GpytorchMAP_SK_hybridization_profile_comparison_avg_over_config.png",
-    # )
 
 
     # plot_hybridization_mean_std_comparison(
@@ -6566,183 +6693,27 @@ if __name__ == "__main__":
     #         "SHARPNESSOOF_GpytorchMAP_SK_hybridization.png" ),
     # )
 
-    # plot_hybridization_mean_std_comparison(
-    #     df=result_df,
-    #     model="GpyroHMC",
-    #     metric="OOF_R2",
-    #     fp_kernels=["TanimotoMatern32"],
-    #     count_kernels=["Matern32"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:x)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     y_label="R² (OOF)",
-    #     y_lim=(0, 1.07),
-    #     fontsize=16,
-    #     figsize=(6, 5),
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "average_performance"
-    #         / "hybridization_comparison"
-    #     ),
-    #     file_name=(
-    #         "R2OOF_GpyroHMC_TanimotoMatern32_Matern32_SK_hybridization.png" ),
-    # )
 
 
-    # plot_hybridization_profile_comparison(
-    #     df=result_df,
-    #     model="MGK",
-    #     metric="OOF_R2",
-    #     fp_kernels=["Graph"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(Graph:x)",# train on this
-    #         "(count:x)+(Graph:x)",
-    #     ],
-    #     y_label="Profile AUC of R² (OOF)",
-    #     fontsize=16,
-    #     figsize=(6, 5),
-    #     save_dir=HERE / "result_analysis"/"performance_profile"/"hybridization_comparison",
-    #     file_name="R2OOF_MGK_hybridization_profile_comparison_avg_over_config.png",
-    # )
 
-    # plot_hybridization_mean_std_comparison(
-    #     df=result_df,
-    #     model="MGK",
-    #     metric="OOF_R2",
-    #     fp_kernels=["Graph"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(Graph:x)",
-    #         "(count:x)+(Graph:x)",
-    #     ],
-    #     y_label="R² (OOF)",
-    #     y_lim=(0, 1.05),
-    #     fontsize=16,
-    #     figsize=(6, 5),
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "average_performance"
-    #         / "hybridization_comparison"
-    #     ),
-    #     file_name="R2OOF_MGK_hybridization.png",
-    # )
+    plot_profile_auc_heatmap(
+        df=result_df,
+        metric="OOF_R2",
+        model="GPytorchMAP",
+        fp_kernels=["RBF", "Matern32", "Matern52"],
+        count_kernels=["RBF", "Matern32", "Matern52"],
+        mixing_methods=[
+        "sum",
+        "product",
+        "(count:+)x(fp:+)",
+        "(count:x)+(fp:x)",
+        ],
+        figsize=(10, 3.5),
+        save_dir=HERE / "result_analysis" /"performance_profile"/ "heatmap",
+        file_name="R2OOF_GPytorchMAP_Bitwise_heatmap.png",
+    )
 
-
-    # plot_profile_auc_heatmap(
-    #     df=result_df,
-    #     metric="Running time (GPU)",
-    #     model="MGK",
-    #     fp_kernels=["Graph"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(graph:x)",
-    #         "(count:x)+(graph:x)",
-    #     ],
-    #     figsize=(12, 4),
-    #     save_dir=HERE / "result_analysis" /"performance_profile"/ "hybridization_configuration_comparison",
-    #     file_name="MGK_Running_time_heatmap.png",
-    # )
-
-    # plot_profile_auc_heatmap(
-    #     df=result_df,
-    #     metric="OOF_R2",
-    #     model="GpytorchMAP",
-    #     fp_kernels=["TanimotoMatern32", "TanimotoMatern52", "TanimotoRBF"],
-    #     count_kernels=["Matern32", "Matern52", "RBF"],
-    #     mixing_methods=[
-    #         "sum",
-    #         "product",
-    #         "(count:+)x(fp:+)",
-    #         "(count:x)+(fp:x)",
-    #     ],
-    #     figsize=(12, 5),
-    #     save_dir=HERE / "result_analysis" /"performance_profile"/ "hybridization_configuration_comparison",
-    #     file_name="GpytorchMAP_SK_OOF_R2_heatmap.png",
-    # )
-
-    # plot_model_profile_comparison(
-    #     df=result_df,
-    #     model=["RF", "XGBR", "NGB", "GPytorchMAP", "GpyroHMC", "MGK"],
-    #     kernel_triples=[
-    #         ("Matern32", "Matern32", "(count:x)+(fp:x)"),
-    #         ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
-    #         ("Graph", "Matern32", "(count:x)+(Graph:x)"),
-    #     ],
-    #     metric="cvpp_ama",
-    #     # tree_feature_importance=tree_fi,
-    #     y_label="Profile AUC: AMA",
-    #     fontsize=17,
-    #     figsize=(7, 5),
-    #     save_dir=HERE / "result_analysis"/"performance_profile"/"model_comparison",
-    #     file_name=f"AMA_model_profile_comparison.png",
-    # )
-
-    # for metric in ["R2", "nll", "cvpp_ama", "cdf_ama","RUSC"]:
-    # plot_model_profile_comparison(
-    #     df=result_df,
-    #     model=models,
-    #     kernel_triples=selected_kernel_triples,
-    #     metric="OOF_RUSC",
-    #     y_label="Profile AUC: RUSC (OOF)",
-    #     fontsize=17,
-    #     figsize=(8, 5),
-    #     save_dir=HERE / "result_analysis"/"performance_profile"/"model_comparison",
-    #     file_name="RUSCOOF.png",
-    # )
-
-
-    ## mean + std comparison
-    # models_without_rf_mgk = [
-    # model for model in models
-    # if model not in {"RF", "MGK"}
-    # ]
-    # plot_model_mean_std_comparison(
-    #     df=result_df,
-    #     model=models,
-    #     kernel_triples=selected_kernel_triples,
-    #     metric="OOF_RUSC",
-    #     y_label="RUSC (OOF)",
-    #     y_lim=(0, 1.05),
-    #     fontsize=17,
-    #     figsize=(8, 5),
-    #     save_dir=(
-    #         HERE
-    #         / "result_analysis"
-    #         / "average_performance"
-    #         / "model_comparison"
-    #     ),
-    #     file_name="RUSCOOF.png",
-    # )
-
-    # plot_feature_importance_difference_distribution(
-    #     df=result_df,
-    #     model=["RF", "XGBR", "NGB", "GPytorchMAP", "GpyroHMC"],
-    #     kernel_triples=[
-    #         ("Matern32", "Matern32", "averageProduct"),
-    #         ("TanimotoMatern32", "Matern32", "averageProduct"),
-    #     ],
-    #     tree_feature_importance="MDI",
-    #     kind="ecdf",
-    #     reference_tolerances=[0.01, 0.1, 1],
-    #     fontsize=17,
-    #     log_x=True,
-    #     show=False,
-    #     figsize=(7, 5),
-    #     save_dir=HERE / "result_analysis" / "feature_importance_difference_distributions",
-    # )
-
+  
 
     # plot_model_mean_std_trend_vs_data_number(
     #     df=result_df,
@@ -6783,9 +6754,9 @@ if __name__ == "__main__":
 
     #### Feature importance stability comparison
     ### load pickle file of importance here
-    feature_importance_df = pd.read_pickle(
-        MASTER_DATA / "feature_importance_stability.pkl"
-    )
+    # feature_importance_df = load_analysis_results(
+    #     MASTER_DATA / "feature_importance_stability.pkl"
+    # )
 
     # selected_kernel_triples = {
     #     "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
@@ -6799,53 +6770,59 @@ if __name__ == "__main__":
     #     ],
     # }
 
-    model_importance_metrics = {
-        "RF": "SHAP",
-        "XGBR": "SHAP",
-        "NGB": "SHAP",
-        "GPytorchMAP": "lengthscale",
-        "GpyroHMC": "lengthscale",
-        # "GNN-GP": "GP-SHAP",
-        # "GNN-GP-SN": "GP-SHAP",
-        # "GNN-MLP": "IG",
-        "MLP-GP": "GP-SHAP",
-        "MLP-SNGP": "GP-SHAP",
-    }
+    model_importance_metrics = FEATURE_STABILITY_MODEL_METRICS
 
-    plot_model_feature_importance_stability_profile_comparison(
-        df=feature_importance_df,
-        model_importance_metrics=model_importance_metrics,
-        kernel_triples=selected_kernel_triples,
-        y_label="Profile AUC: Kendall's W",
-        fontsize=17,
-        figsize=(6.5, 5),
-        save_dir=(
-            HERE
-            / "result_analysis"
-            / "performance_profile"
-            / "model_comparison"
-            /"P1"
-        ),
-        file_name="feature_importance_stability.png",
-    )
+    # plot_model_feature_importance_stability_profile_comparison(
+    #     df=feature_importance_df,
+    #     model_importance_metrics=model_importance_metrics,
+    #     kernel_triples=selected_kernel_triples,
+    #     y_label="Profile AUC: Kendall's W",
+    #     fontsize=17,
+    #     figsize=(6.5, 5),
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "performance_profile"
+    #         / "model_comparison"
+    #         /"P1"
+    #     ),
+    #     file_name="feature_importance_stability.png",
+    # )
 
-    plot_model_feature_importance_stability_mean_std_comparison(
-        df=feature_importance_df,
-        model_importance_metrics=model_importance_metrics,
-        kernel_triples=selected_kernel_triples,
-        y_label="Kendall's W",
-        fontsize=17,
-        figsize=(6.5, 5),
-        save_dir=(
-            HERE
-            / "result_analysis"
-            / "average_performance"
-            / "model_comparison"
-            /"P1"
-        ),
-        file_name="feature_importance_stability_mean_std.png",
-    )
+    # plot_model_feature_importance_stability_mean_std_comparison(
+    #     df=feature_importance_df,
+    #     model_importance_metrics=model_importance_metrics,
+    #     kernel_triples=selected_kernel_triples,
+    #     y_label="Kendall's W",
+    #     fontsize=17,
+    #     figsize=(6.5, 5),
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "average_performance"
+    #         / "model_comparison"
+    #         /"P1"
+    #     ),
+    #     file_name="feature_importance_stability.png",
+    # )
 
+    # plot_model_feature_importance_stability_comparison(
+    #     df=feature_importance_df,
+    #     model_importance_metrics=model_importance_metrics,
+    #     kernel_triples=selected_kernel_triples,
+    #     dataset_as_experiment_points=True,
+    #     y_label="Kendall's W",
+    #     fontsize=17,
+    #     figsize=(6.5, 5),
+    #     save_dir=(
+    #         HERE
+    #         / "result_analysis"
+    #         / "score_distribution"
+    #         / "model_comparison"
+    #         / "P1"
+    #     ),
+    #     file_name="feature_importance_stability.png",
+    # )
 
     ##############TOPSIS #################
 

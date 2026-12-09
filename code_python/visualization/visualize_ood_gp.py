@@ -21,29 +21,37 @@ import pandas as pd
 
 try:  # Support both direct execution and package-style imports.
     from .visualization_setting import (
+        annotate_clipped_bar_means,
         apply_vertical_bar_gradients,
         display_model_name as _display_model_name,
         ensure_long_path,
+        filter_analysis_targets,
         filter_selection as _filter_selection,
         lighten_color as _lighten_color,
+        load_analysis_results,
         metric_higher_is_better as _higher_is_better,
         model_config_label as _configuration_label,
         model_config_sort_key as _configuration_sort_key,
         model_type_color as _model_type_color,
+        nll_outlier_upper_limit,
         selection_values as _selection_values,
         set_plot_style,
     )
 except ImportError:
     from visualization_setting import (
+        annotate_clipped_bar_means,
         apply_vertical_bar_gradients,
         display_model_name as _display_model_name,
         ensure_long_path,
+        filter_analysis_targets,
         filter_selection as _filter_selection,
         lighten_color as _lighten_color,
+        load_analysis_results,
         metric_higher_is_better as _higher_is_better,
         model_config_label as _configuration_label,
         model_config_sort_key as _configuration_sort_key,
         model_type_color as _model_type_color,
+        nll_outlier_upper_limit,
         selection_values as _selection_values,
         set_plot_style,
     )
@@ -388,7 +396,7 @@ def _select_scores(
     if missing:
         raise ValueError(f"Input data is missing columns: {sorted(missing)}")
     filtered = _filter_configurations(
-        df,
+        filter_analysis_targets(df),
         model=model,
         fp_kernels=fp_kernels,
         count_kernels=count_kernels,
@@ -1082,6 +1090,9 @@ def plot_model_mean_std_comparison(
     sample standard deviation. Thus IID repeats and datasets with more clusters
     do not receive extra weight relative to their matched OOD cases.
     Hatching marks the best plotted mean according to the metric's direction.
+    For NLL, arrows at the upper limit show the actual means of bars with
+    clipped upper whiskers. Without ``y_lim``, a tenfold jump in the upper
+    whiskers triggers an automatic cap.
 
     ``kernel_triples`` accepts a global triple/list or a dictionary mapping
     each model to separate triples. Kernel filters retain kernel-free tree,
@@ -1200,6 +1211,7 @@ def plot_model_mean_std_comparison(
     offsets = {"OOD": -width / 2, "IID": width / 2} if paired else {evaluations[0]: 0.0}
     plotted_bars = []
     plotted_values = []
+    plotted_deviations = []
     plotted_colors = []
 
     for evaluation in evaluations:
@@ -1213,11 +1225,13 @@ def plot_model_mean_std_comparison(
             raise ValueError(f"No {evaluation} summary values remain for: {missing}")
 
         bar_colors = [colors[evaluation][label] for label in order]
+        means = evaluation_df["mean"].to_numpy(dtype=float)
+        deviations = evaluation_df["std"].to_numpy(dtype=float)
         bars = ax.bar(
             x_positions + offsets[evaluation],
-            evaluation_df["mean"].to_numpy(dtype=float),
+            means,
             width=width,
-            yerr=evaluation_df["std"].to_numpy(dtype=float),
+            yerr=deviations,
             capsize=4,
             color=bar_colors,
             edgecolor="none",
@@ -1232,7 +1246,8 @@ def plot_model_mean_std_comparison(
                 edge_linewidth=0,
             )
         plotted_bars.extend(bars)
-        plotted_values.extend(evaluation_df["mean"].to_numpy(dtype=float))
+        plotted_values.extend(means)
+        plotted_deviations.extend(deviations)
         plotted_colors.extend(bar_colors)
 
     _hatch_best_bars(
@@ -1259,6 +1274,29 @@ def plot_model_mean_std_comparison(
     ax.tick_params(axis="both", labelsize=fontsize - 2)
     if y_lim is not None:
         ax.set_ylim(*y_lim)
+    if metric.lower() == "nll":
+        mean_values = np.asarray(plotted_values)
+        upper_extents = mean_values + plotted_deviations
+        upper_limit = (
+            y_lim[1] if y_lim is not None else nll_outlier_upper_limit(upper_extents)
+        )
+        if upper_limit is not None:
+            if y_lim is None:
+                lowest_extent = (mean_values - plotted_deviations).min()
+                lower_limit = (
+                    lowest_extent - 0.05 * (upper_limit - lowest_extent)
+                    if lowest_extent < 0
+                    else 0.0
+                )
+                ax.set_ylim(lower_limit, upper_limit)
+            annotate_clipped_bar_means(
+                ax,
+                (bar.get_x() + bar.get_width() / 2 for bar in plotted_bars),
+                mean_values,
+                upper_extents,
+                upper_limit,
+                fontsize=max(fontsize - 5, 7),
+            )
     if paired:
         _evaluation_legend(ax)
 
@@ -1557,7 +1595,7 @@ def load_ood_model_results(
         raise ValueError("master_device must be either 'CPU' or 'GPU'.")
 
     return {
-        ood_type: pd.read_pickle(
+        ood_type: load_analysis_results(
             DEFAULT_RESULTS_FILE
             / f"Tree_GP_MLP_{ood_type}_cluster_OOD_{master_device}.pkl"
         )
@@ -1575,43 +1613,61 @@ if __name__ == "__main__":
         "NGB",
         "GPytorchMAP",
         "GpyroHMC",
-        "MGK",
-        "GNN-GP",
-        "GNN-GP-SN",
-        "GNN-MLP",
-        "GNN-MLP-Ens",
+        # "MGK",
+        # "GNN-GP",
+        # "GNN-GP-SN",
+        # "GNN-MLP",
+        # "GNN-MLP-Ens",
         "MLP-GP",
         "MLP-GP-SN",
     ]
     selected_kernel_triples = {
-        "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
+        # "MGK": ("Graph", "Matern32", "(count:+)x(graph:x)"),
         "GP-MAP": [
             ("Matern32", "Matern32", "(count:x)+(fp:x)"),
             ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
         "GP-HMC": [
-            ("Matern32", "Matern32", "(count:+)x(fp:x)"),
-            ("TanimotoMatern32", "Matern32", "(count:+)x(fp:x)"),
+            ("Matern32", "Matern32", "(count:x)+(fp:x)"),
+            ("TanimotoMatern32", "Matern32", "(count:x)+(fp:x)"),
         ],
     }
-    # for ood_type, result_df in ood_results.items():
-    #     for ood_and_iid in ["OOD"]:
-    #         plot_model_profile_comparison(
-    #             df=result_df,
-    #             model=models,
-    #             kernel_triples=selected_kernel_triples,
-    #             metric="nll",
-    #             ood_and_iid=ood_and_iid,
-    #             fontsize=15,
-    #             y_label="Profile AUC: NLL",
-    #             figsize=(7.5, 5),
-    #             save_dir=(
-    #                 DEFAULT_SAVE_DIR / "performance_profile" / "model_comparison"
-    #             ),
-    #             show=False,
-    #             high_quality=True,
-    #             file_name=f"NLL_{ood_type}_{ood_and_iid.lower()}.png",
-    #         )
+    for ood_type, result_df in ood_results.items():
+        for ood_and_iid in ["OOD"]:
+            # plot_model_profile_comparison(
+            #     df=result_df,
+            #     model=models,
+            #     kernel_triples=selected_kernel_triples,
+            #     metric="cvpp_ama",
+            #     ood_and_iid=ood_and_iid,
+            #     fontsize=15,
+            #     y_label="Profile AUC: AMA",
+            #     figsize=(6.5, 5),
+            #     save_dir=(
+            #         DEFAULT_SAVE_DIR / "performance_profile" / "model_comparison"
+            #     ),
+            #     show=False,
+            #     high_quality=True,
+            #     file_name=f"AMA_{ood_type}_{ood_and_iid.lower()}.png",
+            # )
+
+            plot_model_mean_std_comparison(
+                df=result_df,
+                model=models,
+                kernel_triples=selected_kernel_triples,
+                metric="cvpp_ama",
+                y_label="AMA",
+                y_lim=(0, .5),
+                high_quality=False,
+                # high_quality=True,
+                gradient_bars=True,
+                fontsize=15,
+                figsize=(6.5, 5),
+                ood_and_iid=ood_and_iid,
+                show=False,
+                save_dir=(DEFAULT_SAVE_DIR / "average_performance" / "model_comparison"),
+                file_name=f"AMA_{ood_type}_{ood_and_iid.lower()}.png",
+            )
 
     # models = [
     #     "RF",
