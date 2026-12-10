@@ -1,7 +1,7 @@
 import json
 from itertools import combinations
 from pathlib import Path
-from typing import List, Optional, Any, Dict, Mapping
+from typing import List, Optional, Any, Dict, Literal, Mapping
 import os 
 import re
 import sys
@@ -2745,8 +2745,9 @@ def plot_model_profile_comparison(
 
     heatmap = None
     if plot_pairwise_heatmap:
-        heatmap = _plot_model_pairwise_heatmap(
-            comparisons, order, metric, fontsize, show_values, p_value_bins, median_diff_limit
+        heatmap = _plot_pairwise_heatmap(
+            comparisons, order, metric, fontsize, show_values, p_value_bins, median_diff_limit,
+            show_density_change=metric.lower() in {"nll", "oof_nll"},
         )
 
     if save_dir is not None:
@@ -2756,13 +2757,8 @@ def plot_model_profile_comparison(
         _save_profile_comparison(
             fig, save_dir, file_name, high_quality,
             comparisons if save_pairwise_statistics else None,
+            heatmap=heatmap,
         )
-        if heatmap is not None:
-            png_path = Path(file_name)
-            stem = png_path.with_suffix("") if png_path.suffix.lower() == ".png" else png_path
-            _save_profile_comparison(
-                heatmap, save_dir, f"{stem}_pairwise_heatmap", high_quality, None
-            )
 
     if show:
         plt.show()
@@ -3306,6 +3302,7 @@ def _save_profile_comparison(
     file_name: str,
     high_quality: bool,
     comparisons: Optional[pd.DataFrame],
+    heatmap: Optional[plt.Figure] = None,
 ) -> None:
     save_dir = ensure_long_path(Path(save_dir))
     os.makedirs(save_dir, exist_ok=True)
@@ -3320,6 +3317,14 @@ def _save_profile_comparison(
     )
     if comparisons is not None:
         comparisons.to_csv(ensure_long_path(png_path.with_suffix(".csv")), index=False)
+    if heatmap is not None:
+        heatmap_path = png_path.with_name(f"{png_path.stem}_pairwise_heatmap.png")
+        heatmap.savefig(
+            ensure_long_path(heatmap_path),
+            bbox_inches="tight",
+            format="png",
+            dpi=900 if high_quality else 100,
+        )
 
 
 def _profile_pairwise_statistics(
@@ -3330,6 +3335,7 @@ def _profile_pairwise_statistics(
     metric: str,
     match_kernel_configuration: bool = False,
     test_repeats_separately: bool = False,
+    include_mean_difference: bool = False,
 ) -> pd.DataFrame:
     """Compare underlying metric scores for each pair of bars."""
     scores = scores.loc[np.isfinite(scores[metric])]
@@ -3356,6 +3362,7 @@ def _profile_pairwise_statistics(
     test_levels = [column for column in index_columns if column != "repeat"]
     rows = []
     p_values = []
+    mean_differences = []
     for method_a, method_b in combinations(method_order, 2):
         differences = (score_matrix[method_a] - score_matrix[method_b]).dropna()
         test_differences = (
@@ -3371,6 +3378,8 @@ def _profile_pairwise_statistics(
                 else 1.0
             )
         p_values.append(p_value)
+        if include_mean_difference:
+            mean_differences.append(test_differences.mean())
         rows.append((
             metric,
             method_a,
@@ -3402,17 +3411,24 @@ def _profile_pairwise_statistics(
         gap = comparisons["median_paired_score_difference"]
         comparisons["predictive_density_ratio_b_over_a"] = np.exp(gap)
         comparisons["predictive_density_percent_change_b_vs_a"] = 100 * np.expm1(gap)
+    if include_mean_difference:
+        comparisons["mean_paired_score_difference"] = mean_differences
     return comparisons
 
 
-def _plot_model_pairwise_heatmap(
+def _plot_pairwise_heatmap(
     comparisons: pd.DataFrame,
-    model_order: List[str],
+    method_order: List[str],
     metric: str,
     fontsize: int,
     show_values: bool,
     p_value_bins: tuple[float, ...],
-    median_diff_limit: Optional[float],
+    difference_limit: Optional[float],
+    difference_statistic: Literal["median", "mean"] = "median",
+    *,
+    compact: bool = False,
+    show_density_change: bool = False,
+    show_oof_suffix: bool = True,
 ) -> plt.Figure:
     bins = np.asarray(p_value_bins, dtype=float)
     if (
@@ -3420,52 +3436,76 @@ def _plot_model_pairwise_heatmap(
         or not np.all(np.diff(bins) > 0)
     ):
         raise ValueError("p_value_bins must be strictly increasing edges from 0 to 1.")
-    if median_diff_limit is not None and (
-        not np.isfinite(median_diff_limit) or median_diff_limit <= 0
+    if difference_limit is not None and (
+        not np.isfinite(difference_limit) or difference_limit <= 0
     ):
-        raise ValueError("median_diff_limit must be positive and finite.")
+        raise ValueError(f"{difference_statistic}_diff_limit must be positive and finite.")
 
-    p_values = pd.DataFrame(np.nan, index=model_order, columns=model_order)
-    medians = pd.DataFrame(np.nan, index=model_order, columns=model_order)
-    for model in model_order:
-        medians.loc[model, model] = 0
-    columns = ["method_a", "method_b", "median_paired_score_difference", "holm_adjusted_p_value"]
+    p_values = pd.DataFrame(np.nan, index=method_order, columns=method_order)
+    effects = pd.DataFrame(np.nan, index=method_order, columns=method_order)
+    for method in method_order:
+        effects.loc[method, method] = 0
+    columns = [
+        "method_a", "method_b", f"{difference_statistic}_paired_score_difference",
+        "holm_adjusted_p_value",
+    ]
     pairs = comparisons[columns].itertuples(index=False, name=None)
-    for model_a, model_b, difference, p_value in pairs:
-        p_values.loc[model_b, model_a] = p_value
-        medians.loc[model_a, model_b] = difference
-        medians.loc[model_b, model_a] = 0.0 if difference == 0 else -difference
+    for method_a, method_b, difference, p_value in pairs:
+        p_values.loc[method_b, method_a] = p_value
+        effects.loc[method_a, method_b] = difference
+        effects.loc[method_b, method_a] = 0.0 if difference == 0 else -difference
 
-    show_density_change = metric.lower() in {"nll", "oof_nll"}
     if show_density_change:
         # A row's density relative to a column's uses NLL_column minus NLL_row.
         with np.errstate(over="ignore"):
-            medians = 100 * np.expm1(-medians)
-        medians = medians.where(np.isfinite(medians)).mask(medians.eq(0), 0.0)
+            effects = 100 * np.expm1(-effects)
+        effects = effects.where(np.isfinite(effects)).mask(effects.eq(0), 0.0)
 
-    max_difference = float(np.nanmax(np.abs(medians.to_numpy())))
-    if median_diff_limit is None:
+    max_difference = float(np.nanmax(np.abs(effects.to_numpy())))
+    if difference_limit is None:
         maximum = max_difference or 1.0
         locator = MaxNLocator(nbins=4, symmetric=True)
-        median_diff_limit = float(locator.tick_values(-maximum, maximum)[-1])
+        difference_limit = float(locator.tick_values(-maximum, maximum)[-1])
 
-    panel_size = max(4.2, 0.60 * len(model_order))
-    fig, (p_ax, median_ax) = plt.subplots(
-        1, 2, figsize=(2 * panel_size + 2.8, panel_size + 2.0), layout="constrained"
+    if compact:
+        # Match the model plots' tile width while leaving room for the labels.
+        panel_size = max(1.84, 0.46 * len(method_order))
+        figsize = (2 * panel_size + 3.8, panel_size + 0.72)
+    else:
+        panel_size = max(4.2, 0.60 * len(method_order))
+        figsize = (2 * panel_size + 2.8, panel_size + 2.0)
+    fig, (p_ax, effect_ax) = plt.subplots(
+        1, 2, figsize=figsize, layout="constrained",
+        gridspec_kw={"wspace": 0.11} if compact else None,
     )
-    tick_size = max(7, min(fontsize - 2, 11))
+    tick_size = max(7, min(fontsize - 2, 10 if compact else 11))
     heatmap_options = {
         "square": True,
         "linewidths": 1.0,
         "linecolor": "white",
         "annot": show_values,
-        "annot_kws": {"fontsize": min(tick_size, 7)},
-        "xticklabels": model_order,
-        "yticklabels": model_order,
+        "annot_kws": {"fontsize": min(tick_size, 6.5 if compact else 7)},
+        "xticklabels": method_order,
+        "yticklabels": method_order,
     }
-    colorbar_options = {"shrink": 0.58, "aspect": 29, "fraction": 0.025, "pad": 0.025}
+    colorbar_options = {
+        "shrink": 0.72 if compact else 0.58,
+        "aspect": 22 if compact else 29,
+        "fraction": 0.025,
+        "pad": 0.025,
+    }
 
     p_palette = ListedColormap(sns.color_palette("Purples_r", len(bins) - 1))
+    p_colorbar_ax = None
+    if compact and len(method_order) > 1:
+        # Leave half a tile between the last colored tile and the bar.
+        colorbar_height = colorbar_options["shrink"]
+        p_colorbar_ax = p_ax.inset_axes([
+            1 - 0.5 / len(method_order),
+            (1 - colorbar_height) / 2,
+            colorbar_height / colorbar_options["aspect"],
+            colorbar_height,
+        ])
     sns.heatmap(
         p_values,
         mask=np.triu(np.ones(p_values.shape, dtype=bool)),
@@ -3473,9 +3513,11 @@ def _plot_model_pairwise_heatmap(
         norm=BoundaryNorm(bins, p_palette.N, clip=True),
         vmin=0,
         vmax=1,
+        cbar_ax=p_colorbar_ax,
         fmt=".2g",
         cbar_kws={
             **colorbar_options,
+            "pad": 0.01 if compact else colorbar_options["pad"],
             "ticks": (bins[:-1] + bins[1:]) / 2,
             "spacing": "uniform",
         },
@@ -3487,33 +3529,33 @@ def _plot_model_pairwise_heatmap(
         [f"<{bins[1]:g}"] + [f"{low:g}–{high:g}" for low, high in zip(bins[1:-1], bins[2:])]
     )
     sns.heatmap(
-        medians,
+        effects,
         cmap="RdBu_r",
         center=0,
-        vmin=-median_diff_limit,
-        vmax=median_diff_limit,
+        vmin=-difference_limit,
+        vmax=difference_limit,
         fmt=".2g",
         cbar_kws={
             **colorbar_options,
-            "ticks": np.linspace(-median_diff_limit, median_diff_limit, 5),
-            "extend": "both" if max_difference > median_diff_limit else "neither",
+            "ticks": np.linspace(-difference_limit, difference_limit, 5),
+            "extend": "both" if max_difference > difference_limit else "neither",
         },
-        ax=median_ax,
+        ax=effect_ax,
         **heatmap_options,
     )
     if show_density_change:
         effect_label = "Density change (%)"
-    elif metric == "kendalls_w":
-        effect_label = "Median Δ Kendall’s W"
     else:
-        metric_label = label_conversion_source.get(metric, metric)
-        if metric.lower().startswith("oof_"):
+        metric_label = (
+            "Kendall’s W" if metric == "kendalls_w" else label_conversion_source.get(metric, metric)
+        )
+        if show_oof_suffix and metric.lower().startswith("oof_"):
             metric_label = f"{metric_label} (OOF)"
-        effect_label = f"Median Δ{metric_label}"
+        effect_label = f"{difference_statistic.title()} Δ{metric_label}"
 
-    for ax, label in ((p_ax, "Holm-adjusted p-value"), (median_ax, effect_label)):
-        ax.set_xticklabels(model_order, rotation=45, ha="right", rotation_mode="anchor")
-        ax.set_yticklabels(model_order, rotation=0)
+    for ax, label in ((p_ax, "Holm-adjusted p-value"), (effect_ax, effect_label)):
+        ax.set_xticklabels(method_order, rotation=45, ha="right", rotation_mode="anchor")
+        ax.set_yticklabels(method_order, rotation=0)
         ax.tick_params(axis="both", labelsize=tick_size, length=0, pad=5)
         colorbar = ax.collections[0].colorbar
         colorbar.set_label(label, fontsize=tick_size, fontweight="bold")
@@ -3547,6 +3589,11 @@ def plot_hybridization_profile_comparison(
     save_dir: Optional[Path] = HERE / "result_analysis",
     file_name: Optional[str] = None,
     save_pairwise_statistics: bool = False,
+    plot_pairwise_heatmap: bool = False,
+    p_value_bins: tuple[float, ...] = DEFAULT_PAIRWISE_P_VALUE_BINS,
+    mean_diff_limit: Optional[float] = None,
+    heatmap_difference_statistic: Optional[Literal["median", "mean"]] = None,
+    median_diff_limit: Optional[float] = None,
 ) -> pd.DataFrame:
     """
     Calculate profile AUCs from master results and compare hybridizations.
@@ -3569,6 +3616,19 @@ def plot_hybridization_profile_comparison(
     cases, and Holm correction covers the figure's testable comparisons.
     For NLL, the CSV also reports the predictive density ratio and percentage
     change for B relative to A at the median gap.
+
+    Set ``plot_pairwise_heatmap=True`` to draw Holm-adjusted p-values and
+    paired differences (row method minus column method) on the original
+    metric scale. The effect panel defaults to the mean except for NLL,
+    which shows the row's predictive density percentage change relative
+    to the column at the median paired NLL gap. Use
+    ``heatmap_difference_statistic`` to select the mean or median. Both
+    statistics use the matched cases from the Wilcoxon test. The
+    figure uses the ``_pairwise_heatmap.png`` suffix. With a heatmap enabled,
+    the CSV export also includes the mean difference. Use ``p_value_bins``
+    to set the p-value color bins and ``mean_diff_limit`` or
+    ``median_diff_limit`` to fix the corresponding symmetric color scale
+    in the displayed units.
     """
     calculated_auc_df = _profile_auc_from_master_data(
         df=df,
@@ -3655,7 +3715,7 @@ def plot_hybridization_profile_comparison(
     order.extend(label for label in plot_df[x_col].drop_duplicates() if label not in order)
 
     comparisons = None
-    if save_pairwise_statistics and save_dir is not None:
+    if plot_pairwise_heatmap or (save_pairwise_statistics and save_dir is not None):
         scores = _profile_scores_from_master_data(
             df=df,
             metric=metric,
@@ -3673,6 +3733,7 @@ def plot_hybridization_profile_comparison(
             order,
             metric,
             match_kernel_configuration=True,
+            include_mean_difference=plot_pairwise_heatmap,
         )
 
     order_lookup = {label: idx for idx, label in enumerate(order)}
@@ -3811,16 +3872,35 @@ def plot_hybridization_profile_comparison(
         ax.set_ylim(bottom, max(top, max_label_y + 0.08))
     plt.tight_layout()
 
+    heatmap = None
+    if plot_pairwise_heatmap:
+        is_nll = metric.lower() in {"nll", "oof_nll"}
+        statistic = heatmap_difference_statistic or ("median" if is_nll else "mean")
+        diff_limit = (
+            median_diff_limit if statistic == "median" else mean_diff_limit
+        )
+        heatmap = _plot_pairwise_heatmap(
+            comparisons, order, metric, fontsize, show_values, p_value_bins, diff_limit,
+            difference_statistic=statistic, compact=True, show_oof_suffix=False,
+            show_density_change=is_nll and statistic == "median",
+        )
+
     if save_dir is not None:
         if file_name is None:
             model_name = "_".join(str(value) for value in (_selection_values(model) or ["all"]))
             file_name = f"{model_name}_hybridization_profile_auc_barplot"
-        _save_profile_comparison(fig, save_dir, file_name, high_quality, comparisons)
+        _save_profile_comparison(
+            fig, save_dir, file_name, high_quality,
+            comparisons if save_pairwise_statistics else None,
+            heatmap=heatmap,
+        )
 
     if show:
         plt.show()
     else:
         plt.close(fig)
+        if heatmap is not None:
+            plt.close(heatmap)
 
     return plot_df
 
@@ -7017,83 +7097,86 @@ if __name__ == "__main__":
     #     file_name="R2OOF_GPyroMAP_Bitwise.png",
     # )
     
-    # model_kernel_groups = [
-    #     (
-    #         "GPytorchMAP",
-    #         count_kernels,
-    #         {
-    #             "Bitwise": fp_bit_kernels,
-    #             "SK": fp_sk_kernels,
-    #         },
-    #     ),
-    #     (
-    #         "GpyroHMC",
-    #         ["Matern32"],
-    #         {
-    #             "Bitwise": ["Matern32"],
-    #             "SK": ["TanimotoMatern32"],
-    #         },
-    #     ),
-    # ]
-    # comparison_mixing_methods = [
-    #     "sum",
-    #     "product",
-    #     "(count:+)x(fp:x)",
-    #     "(count:x)+(fp:x)",
-    # ]
-    # comparison_metric_prefixes = {
-    #     "OOF_cvpp_ama": "AMAOOF",
-    #     "OOF_R2": "R2OOF",
-    #     "OOF_nll": "NLLOOF",
-    #     "OOF_sharpness": "SHARPNESSOOF",
-    # }
-    # average_y_limits = {
-    #     "OOF_cvpp_ama": (0, 0.5),
-    #     "OOF_nll": (0, 5),
-    # }
-    # profile_dir = (
-    #     HERE / "result_analysis" / "performance_profile" / "hybridization_comparison"
-    # )
-    # average_dir = (
-    #     HERE
-    #     / "result_analysis"
-    #     / "average_performance"
-    #     / "hybridization_comparison"
-    #     / "overall"
-    # )
+    model_kernel_groups = [
+        (
+            "GPytorchMAP",
+            count_kernels,
+            {
+                "Bitwise": fp_bit_kernels,
+                "SK": fp_sk_kernels,
+            },
+        ),
+        (
+            "GpyroHMC",
+            ["Matern32"],
+            {
+                "Bitwise": ["Matern32"],
+                "SK": ["TanimotoMatern32"],
+            },
+        ),
+    ]
+    comparison_mixing_methods = [
+        "sum",
+        "product",
+        "(count:+)x(fp:x)",
+        "(count:x)+(fp:x)",
+    ]
+    comparison_metric_prefixes = {
+        "OOF_cvpp_ama": "AMAOOF",
+        "OOF_R2": "R2OOF",
+        "OOF_nll": "NLLOOF",
+        "OOF_sharpness": "SHARPNESSOOF",
+    }
+    average_y_limits = {
+        "OOF_cvpp_ama": (0, 0.5),
+        "OOF_nll": (0, 5),
+    }
+    profile_dir = (
+        HERE / "result_analysis" / "performance_profile" / "hybridization_comparison"
+    )
+    average_dir = (
+        HERE
+        / "result_analysis"
+        / "average_performance"
+        / "hybridization_comparison"
+        / "overall"
+    )
 
-    # for metric, file_prefix in comparison_metric_prefixes.items():
-    #     metric_label = f"{label_conversion_source[metric]} (OOF)"
-    #     profile_suffix = (
-    #         "avg_over_config"
-    #         if metric == "OOF_R2"
-    #         else "hybridization_profile_comparison_avg_over_config"
-    #     )
-    #     for model, selected_count_kernels, fp_kernel_groups in model_kernel_groups:
-    #         # Match the capitalization of the existing MAP plot filenames.
-    #         file_model = (
-    #             "GpytorchMAP" if model == "GPytorchMAP" and metric != "OOF_R2" else model
-    #         )
-    #         for representation, fp_kernels in fp_kernel_groups.items():
-    #             file_stem = f"{file_prefix}_{file_model}_{representation}"
-    #             plot_options = dict(
-    #                 df=result_df,
-    #                 model=model,
-    #                 metric=metric,
-    #                 fp_kernels=fp_kernels,
-    #                 count_kernels=selected_count_kernels,
-    #                 mixing_methods=comparison_mixing_methods,
-    #                 fontsize=16,
-    #                 figsize=(6, 5),
-    #                 show=False,
-    #             )
-    #             plot_hybridization_profile_comparison(
-    #                 **plot_options,
-    #                 y_label=f"Profile AUC of {metric_label}",
-    #                 save_dir=profile_dir,
-    #                 file_name=f"{file_stem}_{profile_suffix}",
-    #                 save_pairwise_statistics=True,
-    #             )
+    for metric, file_prefix in comparison_metric_prefixes.items():
+        metric_label = f"{label_conversion_source[metric]} (OOF)"
+        profile_suffix = (
+            "avg_over_config"
+            if metric == "OOF_R2"
+            else "hybridization_profile_comparison_avg_over_config"
+        )
+        for model, selected_count_kernels, fp_kernel_groups in model_kernel_groups:
+            # Match the capitalization of the existing MAP plot filenames.
+            file_model = (
+                "GpytorchMAP" if model == "GPytorchMAP" and metric != "OOF_R2" else model
+            )
+            for representation, fp_kernels in fp_kernel_groups.items():
+                file_stem = f"{file_prefix}_{file_model}_{representation}"
+                plot_options = dict(
+                    df=result_df,
+                    model=model,
+                    metric=metric,
+                    fp_kernels=fp_kernels,
+                    count_kernels=selected_count_kernels,
+                    mixing_methods=comparison_mixing_methods,
+                    fontsize=16,
+                    figsize=(6, 5),
+                    show=False,
+                )
+                plot_hybridization_profile_comparison(
+                    **plot_options,
+                    y_label=f"Profile AUC of {metric_label}",
+                    save_dir=profile_dir,
+                    file_name=f"{file_stem}_{profile_suffix}",
+                    save_pairwise_statistics=True,
+                    plot_pairwise_heatmap=metric in {"OOF_R2", "OOF_nll"},
+                    heatmap_difference_statistic="median" if metric == "OOF_R2" else None,
+                    median_diff_limit=0.1 if metric == "OOF_R2" else None,
+                )
 
     #             if (metric, model, representation) == ("OOF_R2", "GPytorchMAP", "SK"):
     #                 plot_options["mixing_methods"] = [
@@ -7115,12 +7198,12 @@ if __name__ == "__main__":
     #                     exclude_pce_nll_outlier_folds=True,
     #                 )
 
-    permutation_mixing_methods = [
-        "sum",
-        "product",
-        "(count:+)x(fp:+)",
-        "(count:x)+(fp:x)",
-    ]
+    # permutation_mixing_methods = [
+    #     "sum",
+    #     "product",
+    #     "(count:+)x(fp:+)",
+    #     "(count:x)+(fp:x)",
+    # ]
     # for permutation, data in [
     #     ("permuted_fp", permuted_fp_result),
     #     ("permuted_count", permuted_count_result),
