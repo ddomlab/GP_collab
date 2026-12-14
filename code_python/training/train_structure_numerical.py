@@ -26,8 +26,6 @@ RESULTS = HERE.parent.parent / "results"
 
 DEBUGGING = True
 VRAM_TEST = os.environ.get("GP_COLLAB_VRAM_TEST") == "1"
-if VRAM_TEST:
-    DEBUGGING = True
 
 
 def main_structural_numerical(
@@ -70,7 +68,7 @@ def main_structural_numerical(
                                             feat_transformer=feat_transformer,
                                             hyperparameter_optimization=hyperparameter_optimization,
                                             imputer=imputer,
-                                            Test=DEBUGGING,
+                                            Test=DEBUGGING or VRAM_TEST,
                                             **kwargs,
                                             )
 
@@ -101,7 +99,7 @@ def main_structural_numerical(
 
 
 if __name__ == "__main__":
-    if DEBUGGING is False:
+    if VRAM_TEST or not DEBUGGING:
         args = parse_arguments()
         if VRAM_TEST and not torch.cuda.is_available():
             raise RuntimeError("CUDA is required for the GPU VRAM test.")
