@@ -777,11 +777,6 @@ class GpyroHMCRegressor:
         )
 
     def fit(self, X_train: pd.DataFrame, y_train):
-        device = self.cuda_avail["device"]
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            torch.cuda.reset_peak_memory_stats(device)
-
         torch.manual_seed(self.random_state)
         np.random.seed(self.random_state)
 
@@ -814,15 +809,10 @@ class GpyroHMCRegressor:
 
         # make sure samples live on the same device as the model
         self.samples_ = {
-            k: v.to(device) for k, v in samples.items()
+            k: v.to(self.cuda_avail["device"]) for k, v in samples.items()
         }
         self._samples = self.samples_
         self._gp_model = self.gp_model_
-
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            peak_mib = torch.cuda.max_memory_allocated(device) / 1024**2
-            print(f"GpyroHMC peak fit VRAM: {peak_mib:.2f} MiB", flush=True)
 
         # Build Predictive object that will plug in posterior parameter samples
         self.is_fitted_ = True

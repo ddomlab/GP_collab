@@ -627,11 +627,6 @@ class GPytorchMAPRegressor:
         )
 
     def fit(self, X_train: pd.DataFrame, y_train):
-        device = self.cuda_avail["device"]
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            torch.cuda.reset_peak_memory_stats(device)
-
         torch.manual_seed(self.random_state)
         np.random.seed(self.random_state)
 
@@ -692,11 +687,6 @@ class GPytorchMAPRegressor:
 
         if pbar is not None:
             pbar.close()
-
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-            peak_mib = torch.cuda.max_memory_allocated(device) / 1024**2
-            print(f"GPytorchMAP peak fit VRAM: {peak_mib:.2f} MiB", flush=True)
 
         self.is_fitted_ = True
         return self
