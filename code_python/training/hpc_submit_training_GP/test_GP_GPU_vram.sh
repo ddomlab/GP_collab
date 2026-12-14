@@ -2,9 +2,9 @@
 
 DATE=$(date +%Y%m%d)
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-paper="Chemistry-Informed Machine Learning for Polymer Electrolyte Discovery"
-dataset="cleaned_poly_Electrolyte_conductivity"
-target="conductivity"
+paper="Beyond molecular structure_ critically assessing machine learning for designing organic photovoltaic materials and devices"
+dataset="Beyond molecular structure_seifrid_imputed"
+target="calculated PCE (%)"
 output_dir="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_${DATE}/${paper}"
 mkdir -p "$output_dir"
 
