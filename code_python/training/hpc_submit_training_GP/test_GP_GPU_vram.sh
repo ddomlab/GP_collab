@@ -16,7 +16,7 @@ for model in GPytorchMAP GpyroHMC; do
 #SBATCH --job-name=gp_vram_${model}
 #SBATCH --partition=gpu_partners
 #SBATCH --qos=short_gpu
-#SBATCH --gres=gpu:h200:1
+#SBATCH --gres=gpu:a10:1
 #SBATCH --ntasks=1
 #SBATCH --time=01:59:00
 #SBATCH --mem=8G
