@@ -50,7 +50,7 @@ def set_globals(Test: bool=False, ood_eval: bool=False, permute_features: bool=F
         BO_ITER = 42
     else:
         SEEDS = [42]
-        N_FOLDS = 2
+        N_FOLDS = 5
         BO_ITER = 1
 
 

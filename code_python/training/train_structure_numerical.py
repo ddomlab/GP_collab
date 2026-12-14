@@ -1,5 +1,8 @@
-import pandas as pd
+import os
 from pathlib import Path
+
+import pandas as pd
+import torch
 
 from filter_data import _get_dataset_features, get_structural_info
 from training_utils_gp_special import train_regressor
@@ -21,7 +24,10 @@ HERE = Path(__file__).resolve().parent
 DATASETS = HERE.parent.parent / "datasets" / "Validation datasets"
 RESULTS = HERE.parent.parent / "results"
 
-DEBUGGING = False
+DEBUGGING = True
+VRAM_TEST = os.environ.get("GP_COLLAB_VRAM_TEST") == "1"
+if VRAM_TEST:
+    DEBUGGING = True
 
 
 def main_structural_numerical(
@@ -67,7 +73,10 @@ def main_structural_numerical(
                                             Test=DEBUGGING,
                                             **kwargs,
                                             )
-  
+
+    if VRAM_TEST:
+        return
+
     save_results(scores,
                 predictions=predictions,
                 representation=representation,
@@ -94,6 +103,8 @@ def main_structural_numerical(
 if __name__ == "__main__":
     if DEBUGGING is False:
         args = parse_arguments()
+        if VRAM_TEST and not torch.cuda.is_available():
+            raise RuntimeError("CUDA is required for the GPU VRAM test.")
         PAPER = args.paper
         dataset_name = args.dataset
         model_name = args.regressor_type
