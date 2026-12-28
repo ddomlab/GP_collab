@@ -3,8 +3,33 @@ set -euo pipefail
 
 DATE=$(date +%Y%m%d)
 model="GpyroHMC"
+submit_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 output_root="/share/ddomlab/sdehgha2/working_space/GP_collab/results/HPC_history/hpc_${DATE}"
 job_index=0
+
+# Hazel requires a specific model per job. Use a snapshot of the GPU partition
+# and count each submission against it as we assign jobs.
+gpu_types=()
+declare -A gpu_capacity gpu_used
+if [[ -z ${GPU_TYPE:-} ]] && gpu_status=$(si --gpus -p gpu --qos gpu); then
+    while read -r partition gpu _qos_limit _qos_used available _allocated total; do
+        [[ ${partition%\*} == gpu && $available =~ ^[0-9]+$ && $total =~ ^[0-9]+$ ]] || continue
+        ((total > 0)) || continue
+        gpu=${gpu,,}
+        case "$gpu" in
+            a10|a30|a100|l40|l40s|h100|h200) ;;
+            *) continue ;;
+        esac
+        gpu_types+=("$gpu")
+        gpu_capacity[$gpu]=$total
+        gpu_used[$gpu]=$((total - available))
+    done <<< "$gpu_status"
+fi
+
+if [[ -z ${GPU_TYPE:-} ]] && ((${#gpu_types[@]} == 0)); then
+    echo "Could not read Hazel GPU availability. Using A100 for all jobs." >&2
+    GPU_TYPE=a100
+fi
 
 k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52")
 k_counts=("RBF")
@@ -23,33 +48,55 @@ submit_job() {
     local dataset_tag=${dataset// /_}
     local target_tag=${target_feature// /_}
     target_tag=${target_tag//\//_}
+    local log_prefix="${output_dir}/${model}_${dataset_tag}_${target_tag}_${fp_kernel}_${count_kernel}_${mixing_method}_GPU"
+    log_prefix=${log_prefix//%/%%}
+
+    local training_command
+    printf -v training_command '%q ' python ../train_structure_numerical.py \
+        --K_fp "$fp_kernel" \
+        --K_count "$count_kernel" \
+        --Kernel_mixing_method "$mixing_method" \
+        --paper "$paper" \
+        --dataset "$dataset" \
+        --target_features "$target_feature" \
+        --regressor_type "$model"
+
+    local gpu_type=${GPU_TYPE:-}
+    if [[ -z $gpu_type ]]; then
+        gpu_type=${gpu_types[0]}
+        local candidate
+        for candidate in "${gpu_types[@]}"; do
+            # Compare projected utilization after adding this job to each model.
+            if (((gpu_used[$candidate] + 1) * gpu_capacity[$gpu_type] <
+                 (gpu_used[$gpu_type] + 1) * gpu_capacity[$candidate])); then
+                gpu_type=$candidate
+            fi
+        done
+        gpu_used[$gpu_type]=$((gpu_used[$gpu_type] + 1))
+    fi
 
     job_index=$((job_index + 1))
     mkdir -p "$output_dir"
 
-    bsub <<EOT
-#BSUB -n 1
-#BSUB -W 20:59
-#BSUB -q gpu
-#BSUB -gpu "num=1:mode=shared:mps=no"
-#BSUB -R "rusage[mem=32GB]"
-#BSUB -R "select[a10 || a30 || a100 || l40 || l40s || h100 || h200]"
-#BSUB -J "gpyrohmc_missing_${DATE}_${job_index}"
-#BSUB -o "${output_dir}/${model}_${dataset_tag}_${target_tag}_${fp_kernel}_${count_kernel}_${mixing_method}_GPU.out"
-#BSUB -e "${output_dir}/${model}_${dataset_tag}_${target_tag}_${fp_kernel}_${count_kernel}_${mixing_method}_GPU.err"
+    sbatch --partition=gpu \
+        --gres="gpu:${gpu_type}:1" \
+        --ntasks=1 \
+        --cpus-per-task=1 \
+        --mem=32G \
+        --time=20:59:00 \
+        --chdir="$submit_dir" \
+        --job-name="gpyrohmc_missing_${DATE}_${job_index}" \
+        --output="${log_prefix}.out" \
+        --error="${log_prefix}.err" <<EOT
+#!/bin/bash
 
 source ~/.bashrc
+set -e
 module load cuda/12.1
 module load gcc/9.3.0
 conda activate /usr/local/usrapps/ddomlab/sdehgha2/env12
 
-python ../train_structure_numerical.py --K_fp "$fp_kernel" \
-                                      --K_count "$count_kernel" \
-                                      --Kernel_mixing_method "$mixing_method" \
-                                      --paper "$paper" \
-                                      --dataset "$dataset" \
-                                      --target_features "$target_feature" \
-                                      --regressor_type "$model"
+exec $training_command
 EOT
 }
 
