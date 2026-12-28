@@ -33,9 +33,7 @@ fi
 
 k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52")
 k_counts=("RBF")
-k_mixing_methods=(
-    "product"
-)
+k_mixing_methods=("(count:+)x(fp:x)" "(count:x)+(fp:x)")
 
 submit_job() {
     local paper="$1"
