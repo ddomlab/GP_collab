@@ -31,8 +31,8 @@ if [[ -z ${GPU_TYPE:-} ]] && ((${#gpu_types[@]} == 0)); then
     GPU_TYPE=a100
 fi
 
-k_fps=("TanimotoRBF" "TanimotoMatern32" "TanimotoMatern52" "Tanimoto")
-k_counts=("Matern52")
+k_fps=("Tanimoto")
+k_counts=("RBF")
 k_mixing_methods=("sum" "product" "(count:+)x(fp:x)" "(count:x)+(fp:x)")
 
 submit_job() {
