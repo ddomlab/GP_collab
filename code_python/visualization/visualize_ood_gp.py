@@ -20,6 +20,12 @@ import numpy as np
 import pandas as pd
 
 try:  # Support both direct execution and package-style imports.
+    from .pairwise_comparison import (
+        DEFAULT_PAIRWISE_P_VALUE_BINS,
+        METRIC_LABELS,
+        pairwise_score_statistics,
+        plot_pairwise_heatmap as _plot_pairwise_heatmap,
+    )
     from .visualization_setting import (
         annotate_clipped_bar_means,
         apply_vertical_bar_gradients,
@@ -38,6 +44,12 @@ try:  # Support both direct execution and package-style imports.
         set_plot_style,
     )
 except ImportError:
+    from pairwise_comparison import (
+        DEFAULT_PAIRWISE_P_VALUE_BINS,
+        METRIC_LABELS,
+        pairwise_score_statistics,
+        plot_pairwise_heatmap as _plot_pairwise_heatmap,
+    )
     from visualization_setting import (
         annotate_clipped_bar_means,
         apply_vertical_bar_gradients,
@@ -278,22 +290,21 @@ def _as_mapping(value: Any) -> Optional[Mapping[Any, Any]]:
     return None
 
 
-def _numeric_values(value: Any) -> list[float]:
+def _indexed_numeric_scores(value: Any) -> Iterable[tuple[int, float]]:
+    """Yield finite scores with their original repeat positions."""
     values: Iterable[Any]
     if isinstance(value, (list, tuple, np.ndarray, pd.Series)):
         values = value
     else:
         values = [value]
 
-    numeric_values = []
-    for item in values:
+    for repeat, item in enumerate(values):
         try:
             numeric = float(item)
         except (TypeError, ValueError):
             continue
         if np.isfinite(numeric):
-            numeric_values.append(numeric)
-    return numeric_values
+            yield repeat, numeric
 
 
 def _configuration_key(row: pd.Series) -> tuple[Any, Any, Any, Any]:
@@ -330,7 +341,7 @@ def _expand_scores(
             if cluster_scores is None:
                 continue
             for cluster, value in cluster_scores.items():
-                for repeat, score in enumerate(_numeric_values(value)):
+                for repeat, score in _indexed_numeric_scores(value):
                     records.append(
                         {
                             **metadata,
@@ -589,20 +600,28 @@ def _finalize_figure(
     file_name: str,
     high_quality: bool,
     show: bool,
+    *,
+    heatmap: Optional[plt.Figure] = None,
+    comparisons: Optional[pd.DataFrame] = None,
 ) -> None:
     fig.tight_layout()
     if save_dir is not None:
         save_dir = ensure_long_path(Path(save_dir))
         save_dir.mkdir(parents=True, exist_ok=True)
-        fig.savefig(
-            ensure_long_path(save_dir / file_name),
-            bbox_inches="tight",
-            dpi=900 if high_quality else 150,
-        )
+        path = save_dir / file_name
+        dpi = 900 if high_quality else 150
+        fig.savefig(ensure_long_path(path), bbox_inches="tight", dpi=dpi)
+        if comparisons is not None:
+            comparisons.to_csv(ensure_long_path(path.with_suffix(".csv")), index=False)
+        if heatmap is not None:
+            heatmap_path = path.with_name(f"{path.stem}_pairwise_heatmap.png")
+            heatmap.savefig(ensure_long_path(heatmap_path), bbox_inches="tight", dpi=dpi)
     if show:
         plt.show()
     else:
         plt.close(fig)
+        if heatmap is not None:
+            plt.close(heatmap)
 
 
 def _performance_profile_results(
@@ -638,6 +657,7 @@ def _performance_profile_results(
     if higher_is_better is None:
         higher_is_better = _higher_is_better(metric)
     auc_rows: list[dict[str, Any]] = []
+    score_matrices = {}
 
     for evaluation in evaluations:
         evaluation_scores = scores[scores["evaluation"].eq(evaluation)]
@@ -653,6 +673,7 @@ def _performance_profile_results(
         if matrix.empty:
             raise ValueError(f"No usable {evaluation} cases remain after filtering.")
 
+        score_matrices[evaluation] = matrix
         ranks = matrix.rank(axis=1, ascending=not higher_is_better, method="min")
         percentiles = ranks.div(matrix.notna().sum(axis=1), axis=0)
         for configuration_key in metadata["configuration key"]:
@@ -695,6 +716,7 @@ def _performance_profile_results(
         "auc_df": auc_df,
         "scores": scores,
         "metadata": metadata,
+        "score_matrices": score_matrices,
     }
 
 
@@ -758,6 +780,10 @@ def plot_model_profile_comparison(
     high_quality: bool = True,
     save_dir: Optional[Path] = DEFAULT_SAVE_DIR,
     file_name: Optional[str] = None,
+    save_pairwise_statistics: bool = False,
+    plot_pairwise_heatmap: bool = False,
+    p_value_bins: tuple[float, ...] = DEFAULT_PAIRWISE_P_VALUE_BINS,
+    median_diff_limit: Optional[float] = None,
 ) -> pd.DataFrame:
     """Plot model profile AUC for either the OOD or matched-IID evaluation.
 
@@ -767,6 +793,15 @@ def plot_model_profile_comparison(
     retained automatically. ``ood_and_iid`` is case-insensitive and must be
     either ``"OOD"`` or ``"IID"``. The returned DataFrame contains only the
     plotted split, including its AUC, rank, and number of contributing cases.
+
+    Enable ``plot_pairwise_heatmap`` for Holm-adjusted Wilcoxon p-values and
+    median paired differences in the underlying scores (row minus column).
+    Pairs share the same paper, target, cluster, and repeat. The median of
+    any repeat differences gives one observation per cluster for both the
+    effect and the test. For NLL the effect panel shows the predictive
+    density percentage change for the row relative to the column.
+    ``median_diff_limit`` sets the symmetric half-range in displayed units.
+    Enable ``save_pairwise_statistics`` to export pair counts and statistics.
     """
     evaluation = _normalize_evaluations(ood_and_iid)[0]
     results = _performance_profile_results(
@@ -785,6 +820,22 @@ def plot_model_profile_comparison(
     auc_df = results["auc_df"]
     metadata = _ordered_metadata(results["metadata"], model)
     order = metadata["configuration"].tolist()
+    comparisons = None
+    heatmap = None
+    if plot_pairwise_heatmap or (save_pairwise_statistics and save_dir is not None):
+        metric_name = _metric_name(metric).lower()
+        score_matrix = (
+            results["score_matrices"][evaluation]
+            .reindex(columns=metadata["configuration key"].tolist())
+            .set_axis(order, axis="columns")
+        )
+        comparisons = pairwise_score_statistics(score_matrix, metric_name, dataset_level="paper")
+        comparisons.insert(0, "evaluation", evaluation)
+        if plot_pairwise_heatmap:
+            heatmap = _plot_pairwise_heatmap(
+                comparisons, order, metric_name, fontsize, show_values, p_value_bins,
+                median_diff_limit, show_density_change=metric_name == "nll",
+            )
     values = auc_df.set_index("configuration")["auc"].reindex(order)
     bar_colors = {
         row["configuration"]: _model_type_color(
@@ -839,6 +890,8 @@ def plot_model_profile_comparison(
         ),
         high_quality=high_quality,
         show=show,
+        heatmap=heatmap,
+        comparisons=comparisons if save_pairwise_statistics else None,
     )
     return auc_df
 
@@ -1634,40 +1687,41 @@ if __name__ == "__main__":
     }
     for ood_type, result_df in ood_results.items():
         for ood_and_iid in ["OOD"]:
-            # plot_model_profile_comparison(
+            for metric, prefix in (("r2", "R2"), ("nll", "NLL"), ("cvpp_ama", "AMA")):
+                plot_model_profile_comparison(
+                    df=result_df,
+                    model=models,
+                    kernel_triples=selected_kernel_triples,
+                    metric=metric,
+                    ood_and_iid=ood_and_iid,
+                    fontsize=15,
+                    y_label=f"Profile AUC: {METRIC_LABELS[metric]}",
+                    figsize=(6.5, 5),
+                    save_dir=DEFAULT_SAVE_DIR / "performance_profile" / "model_comparison",
+                    show=False,
+                    file_name=f"{prefix}_{ood_type}_{ood_and_iid.lower()}.png",
+                    save_pairwise_statistics=True,
+                    plot_pairwise_heatmap=True,
+                    median_diff_limit=50.0 if metric == "nll" else None,
+                )
+
+            # plot_model_mean_std_comparison(
             #     df=result_df,
             #     model=models,
             #     kernel_triples=selected_kernel_triples,
             #     metric="cvpp_ama",
-            #     ood_and_iid=ood_and_iid,
+            #     y_label="AMA",
+            #     y_lim=(0, .5),
+            #     high_quality=False,
+            #     # high_quality=True,
+            #     gradient_bars=True,
             #     fontsize=15,
-            #     y_label="Profile AUC: AMA",
             #     figsize=(6.5, 5),
-            #     save_dir=(
-            #         DEFAULT_SAVE_DIR / "performance_profile" / "model_comparison"
-            #     ),
+            #     ood_and_iid=ood_and_iid,
             #     show=False,
-            #     high_quality=True,
+            #     save_dir=(DEFAULT_SAVE_DIR / "average_performance" / "model_comparison"),
             #     file_name=f"AMA_{ood_type}_{ood_and_iid.lower()}.png",
             # )
-
-            plot_model_mean_std_comparison(
-                df=result_df,
-                model=models,
-                kernel_triples=selected_kernel_triples,
-                metric="cvpp_ama",
-                y_label="AMA",
-                y_lim=(0, .5),
-                high_quality=False,
-                # high_quality=True,
-                gradient_bars=True,
-                fontsize=15,
-                figsize=(6.5, 5),
-                ood_and_iid=ood_and_iid,
-                show=False,
-                save_dir=(DEFAULT_SAVE_DIR / "average_performance" / "model_comparison"),
-                file_name=f"AMA_{ood_type}_{ood_and_iid.lower()}.png",
-            )
 
     # models = [
     #     "RF",
