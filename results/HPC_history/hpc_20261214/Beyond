@@ -1,0 +1,56 @@
+
+------------------------------------------------------------
+Resource usage summary:
+
+    Job ID            : 2789912
+    Job name          : gp_vram_GPytorchMAP
+    User / Account    : sdehgha2 / ddomlab_gpu
+    Partition / QOS   : gpu_partners / short_gpu
+    Submitted         : 2026-12-14T12:39:03
+    Started           : 2026-12-14T12:40:24
+    Wait time         : 81 sec
+    Elapsed (wall)    : 00:01:20
+    Nodes             : 1 (gpu12)
+    CPUs allocated    : 1
+    Tasks             : 1
+    CPU time (total)  : 52.79 sec  (user 47.25, sys 5.55)
+    CPU efficiency    : 66.0%
+    Memory in use     : 1.62 GB  (sampled at job end; see seff for peak)
+    Memory requested  : 8G
+    GPUs requested    : 1 x a10
+
+    GPU stats:
+        [gpu12 GPU 1 ] mem 442.00 MB, SM 27%, mem-util 3%, energy 2611 J
+    Working directory : /gpfs_common/share03/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP
+    Exit code         : 0:0
+
+    For final accounting (Slurm's MaxRSS, billing, etc.):  seff 2789912
+------------------------------------------------------------
+
+------------------------------------------------------------
+Resource usage summary:
+
+    Job ID            : 2789913
+    Job name          : gp_vram_GpyroHMC
+    User / Account    : sdehgha2 / ddomlab_gpu
+    Partition / QOS   : gpu_partners / short_gpu
+    Submitted         : 2026-12-14T12:39:03
+    Started           : 2026-12-14T12:42:25
+    Wait time         : 202 sec
+    Elapsed (wall)    : 00:08:20
+    Nodes             : 1 (gpu12)
+    CPUs allocated    : 1
+    Tasks             : 1
+    CPU time (total)  : 476.67 sec  (user 470.88, sys 5.79)
+    CPU efficiency    : 95.3%
+    Memory in use     : 2.35 GB  (sampled at job end; see seff for peak)
+    Memory requested  : 8G
+    GPUs requested    : 1 x a10
+
+    GPU stats:
+        [gpu12 GPU 1 ] mem 562.00 MB, SM 37%, mem-util 8%, energy 35103 J
+    Working directory : /gpfs_common/share03/ddomlab/sdehgha2/working_space/GP_collab/code_python/training/hpc_submit_training_GP
+    Exit code         : 0:0
+
+    For final accounting (Slurm's MaxRSS, billing, etc.):  seff 2789913
+------------------------------------------------------------
